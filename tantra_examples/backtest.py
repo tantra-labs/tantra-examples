@@ -407,6 +407,12 @@ def run_portfolio_backtest(
     if not any(day >= test_start for day in session_days):
         raise ValueError(f"no bars between {test_start} and {test_end}")
     n_warmup = sum(1 for day in session_days if day < test_start)
+    late = [flow.date for flow in pending if flow.date > session_days[-1]]
+    if late:
+        raise ValueError(
+            f"cash flows {late} fall after the last session {session_days[-1]}: "
+            "no session open is left to credit them"
+        )
 
     port = make_simulator(
         fill="next_open",

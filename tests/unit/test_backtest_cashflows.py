@@ -101,3 +101,10 @@ def test_run_without_cashflows_is_unchanged() -> None:
     b = run(DepositBuyer(), capital_minor=1_000_000, cashflows=())
     assert a.curve == b.curve
     assert a.fills == b.fills
+
+
+def test_flow_after_last_session_raises() -> None:
+    # A flow inside the window but after the last session open could never be credited.
+    end = DAYS[-1] + dt.timedelta(days=1)
+    with pytest.raises(ValueError, match="after the last session"):
+        run(DepositBuyer(), test_end=end, cashflows=[flow(end, 1000, 1)])
