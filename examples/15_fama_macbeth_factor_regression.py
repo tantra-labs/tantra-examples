@@ -1,6 +1,6 @@
 """15 — Factor regressions: Fama-MacBeth two-pass.
 
-Mirrors ``tantra-agent-panel``'s Fama-MacBeth procedure: first-pass
+Mirrors ``tantra_agent_analytics::panel``'s Fama-MacBeth procedure: first-pass
 time-series betas of each asset on the factor returns, second-pass
 cross-sectional risk premia per period, and t-stats from the time-series
 standard errors of the per-period premia. All arithmetic is exact ``Decimal``

@@ -9,8 +9,8 @@ optimization (WFO), and the autonomous AI research loop.
 
 Examples **12–15** are the Fincept/Quantcept gap-closing set: one runnable
 script per engine shipped in that initiative — `tantra-ledger-allocation`
-(mean-variance & risk parity), `tantra-market-pricing` (Black-Scholes, Greeks,
-implied volatility), `tantra-agent-forecast` (Theta), and `tantra-agent-panel`
+(mean-variance & risk parity), `tantra-market-finance::pricing` (Black-Scholes, Greeks,
+implied volatility), `tantra-agent-analytics::forecast` (Theta), and `tantra-agent-analytics::panel`
 (Fama-MacBeth). Each mirrors its Rust engine's public semantics in exact
 `Decimal` so it stays deterministic and offline.
 

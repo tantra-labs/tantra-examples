@@ -1,6 +1,6 @@
 """14 — Time-series forecasting with the Theta method.
 
-Mirrors ``tantra-agent-forecast``'s default ``ThetaForecaster``: fit a linear
+Mirrors ``tantra_agent_analytics::forecast``'s default ``ThetaForecaster``: fit a linear
 trend, build the θ=2 line, smooth it with simple exponential smoothing, fit a
 drift line on the second half of the series, and combine the two for an
 ``h``-step forecast with a symmetric prediction interval. Everything except the
