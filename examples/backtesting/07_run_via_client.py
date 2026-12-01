@@ -33,9 +33,8 @@ Pitfalls::
       unadjusted data.
     - The seed (42) only pins stochastic components; it is not a robustness check. Vary the window
       and the instrument before concluding anything.
-    - No in-process transport: `Client.inproc` raises NotImplementedError in the wheel today, so
-      --inproc and --both exit 1 with a clear message; use --url against `tantra serve`. Wheels
-      without `tantra.client` degrade to a clear error instead of an ImportError at import time.
+    - Graceful degradation: wheels without `tantra.client` (or built without in-process support)
+      exit 1 with a clear message at `main()` time instead of raising an ImportError at import time.
 """
 
 from __future__ import annotations

@@ -1,8 +1,8 @@
 """backtesting/07_run_via_client: smoke test for the run-service client example.
 
 The example degrades to a clear error at ``main()`` time (missing ``tantra.client``, or
-``Client.inproc`` not available) instead of raising at import time; this test exercises
-that degrade-gracefully contract (D7).
+``Client.inproc`` not available) instead of raising at import time, and runs via
+``InprocTransport`` when the wheel ships it; this test exercises both contracts.
 """
 
 from __future__ import annotations
@@ -35,10 +35,37 @@ def test_main_requires_data_dir(example):
         example.main([])
 
 
-def test_main_reports_missing_client_surface(example, capsys):
-    # --inproc keeps this deterministic: it never probes a live server on :8000. Whether the
-    # wheel lacks tantra.client or ships it with Client.inproc unimplemented, exit 1 and name it.
-    code = example.main(["--data-dir", ".", "--inproc"])
+def test_main_reports_missing_client_surface(example, capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(example, "Client", None)
+    data_dir = tmp_path / "catalog"
+    data_dir.mkdir()
+    code = example.main(["--data-dir", str(data_dir), "--inproc"])
     assert code == 1
     err = capsys.readouterr().err
-    assert "tantra.client" in err or "inproc" in err
+    assert "tantra.client" in err
+
+
+def test_main_reports_inproc_not_implemented(example, capsys, monkeypatch, tmp_path):
+    class _NoInprocClient:
+        @classmethod
+        def inproc(cls, *_args, **_kwargs):
+            raise NotImplementedError("no inproc")
+
+    monkeypatch.setattr(example, "Client", _NoInprocClient)
+    data_dir = tmp_path / "catalog"
+    data_dir.mkdir()
+    code = example.main(["--data-dir", str(data_dir), "--inproc"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "inproc" in err
+
+
+def test_main_inproc_runs_with_wheel(example, capsys, tmp_path):
+    if example.Client is None:
+        pytest.skip("tantra.client not installed")
+    data_dir = tmp_path / "catalog"
+    data_dir.mkdir()
+    code = example.main(["--data-dir", str(data_dir), "--inproc"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Inproc result:" in out
