@@ -86,6 +86,7 @@ from tantra.trade import Trade
 import tantra_examples.harness.log as _tantra_log  # noqa: F401 — triggers auto-init from VYAAPAAR_LOG_EVENTS
 
 if TYPE_CHECKING:
+    from tantra.funding import CashFlow
     from tantra.risk import RiskLimits, RiskStage, TradingState
 
 __all__ = [
@@ -325,6 +326,19 @@ class StrategyRunner:
     def warming_up(self) -> bool:
         """True while orders are suppressed: at most ``warmup_bars`` driving bars seen."""
         return self.warmup_bars > 0 and self._bars_seen <= self.warmup_bars
+
+    def on_cashflow(self, flow: CashFlow, ts_init: int) -> None:
+        """Credit a deposit to the port and context, then tell the strategy (gap 0013)."""
+        self.ctx.set_now(ts_init)
+        self._now = ts_init
+        deposit = getattr(self.execution, "deposit_cash", None)
+        if deposit is None:
+            raise TypeError("execution port cannot take deposits (no deposit_cash)")
+        deposit(flow.amount)
+        self.ctx.deposit(flow.amount)
+        self.strategy.on_cashflow(flow)
+        self._submit_intents(ts_init)
+        self._book_events()
 
     def on_event(self, event: Any, ts_init: int) -> None:
         self.ctx.set_now(ts_init)

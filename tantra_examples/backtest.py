@@ -32,6 +32,7 @@ from tantra.backtest import (
 from tantra.bar import Bar
 from tantra.base import Strategy
 from tantra.context import LedgerContext
+from tantra.funding import CashFlow
 from tantra.instrument import InstrumentId
 from tantra.markets.india.costs import (
     nse_equity_delivery_fill_cost as _fill_cost_nse_equity_delivery,
@@ -379,8 +380,13 @@ def run_portfolio_backtest(
     settlement_days: int | None = None,
     costs: SimFillCostFn = _fill_cost_nse_equity_delivery,
     exchange: str = "NSE",
+    cashflows: Sequence[CashFlow] = (),
 ) -> BacktestRun:
     """Run ``strategy`` over ``bars``; trade and account only within ``[test_start, test_end]``.
+
+    ``cashflows`` are deposits delivered on the first session open on or after each flow's
+    date (inside the window). The equity curve includes deposits, so curve returns are
+    not time-weighted (not TWRR).
 
     ``settlement_days=None`` takes the core market-pack cycle for ``exchange`` as of
     ``test_start`` (NSE: T+2 before 2023-01-27, T+1 from then); an explicit value wins.
@@ -391,6 +397,10 @@ def run_portfolio_backtest(
         # The wheel simulator needs an explicit cycle until the India market pack ships
         # (tantra_examples/docs/gaps/0004-*); the mirror knows it as of ``test_start``.
         settlement_days = settlement_days_for(exchange, as_of=test_start)
+    for flow in cashflows:
+        if not test_start <= flow.date <= test_end:
+            raise ValueError(f"cash flow {flow.date} outside [{test_start}, {test_end}]")
+    pending = sorted(cashflows, key=lambda f: (f.date, f.installment))
     kept = [b for b in bars if ts_to_date(b.ts) <= test_end]
     events = group_sessions(kept)
     session_days = [ts_to_date(e.ts) for e, _ in events if isinstance(e, SessionOpen)]
@@ -437,6 +447,8 @@ def run_portfolio_backtest(
         if isinstance(event, SessionOpen):
             mark()
             day = ts_to_date(event.ts)
+            while pending and pending[0].date <= day:
+                runner.on_cashflow(pending.pop(0), ts)
         elif isinstance(event, Bar):
             closes[event.instrument_id] = event.close
             run.bars_seen += 1
