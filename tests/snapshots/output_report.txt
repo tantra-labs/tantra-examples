@@ -2,14 +2,14 @@
   Strategy      ewr                       
   Universe      nifty200_alpha30          
   Period        2026-06-01 -> 2026-06-03  
-  Capital       1,000,000.00              
+  Capital       10,00,000.00              
   Settlement    T+1                       
   Backend       python                    
              Metrics              
 ┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┓
 ┃ Metric          ┃        Value ┃
 ┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━┩
-│ Final value     │ 1,012,500.50 │
+│ Final value     │ 10,12,500.50 │
 │ Total return %  │       +1.25% │
 │ CAGR %          │       +9.50% │
 │ Max drawdown %  │       -2.50% │
@@ -47,8 +47,8 @@ Never held (1 share costs more than its target): MRF
                 Equity curve                 
   Sessions       3                           
   Period         2026-06-01 -> 2026-06-03    
-  Start value    1,000,000.00                
-  End value      990,000.00                  
-  Peak           1,020,000.00  (2026-06-02)  
-  Trough         990,000.00  (2026-06-03)    
+  Start value    10,00,000.00                
+  End value      9,90,000.00                 
+  Peak           10,20,000.00  (2026-06-02)  
+  Trough         9,90,000.00  (2026-06-03)   
   Avg cash %     8.98                        

@@ -13,6 +13,7 @@ from tantra_strategies.sdk.sizing import rebalance_equal_weight_lot_pool
 from tantra_examples.ewr.model import SimResult
 from tantra_examples.ewr.reporting import rebalance_changes
 from tantra_examples.ewr.schedule import periodic_sessions
+from tantra_examples.output import format_inr
 
 
 def _nse_delivery_cost(side: str, qty: Decimal, price: Decimal) -> Decimal:
@@ -232,12 +233,12 @@ def simulate_lot_sip(
     fee_desc = "NSE delivery" if apply_costs else "zero"
     if lots_dec == 0 or no_of_sip == 0:
         result.notes.append(
-            f"Initial corpus ₹{initial_corpus:,.2f} (no subsequent SIPs), rebalanced every "
+            f"Initial corpus {format_inr(initial_corpus)} (no subsequent SIPs), rebalanced every "
             f"{sip_period}; closes filled same session with {fee_desc} fees."
         )
     else:
         cap_note = f", capped at {no_of_sip} SIPs" if no_of_sip is not None else ""
-        prefix = f"Initial corpus ₹{initial_corpus:,.2f} + " if initial_corpus > 0 else ""
+        prefix = f"Initial corpus {format_inr(initial_corpus)} + " if initial_corpus > 0 else ""
         result.notes.append(
             f"{prefix}Dynamic lot SIP ({lots_dec}x basket price sum every {sip_period}{cap_note}); "
             f"closes filled same session with {fee_desc} fees."

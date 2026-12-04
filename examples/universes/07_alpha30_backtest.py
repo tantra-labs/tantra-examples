@@ -60,6 +60,7 @@ from tantra_examples.backtest import BacktestRun, run_portfolio_backtest
 from tantra_examples.base import TantraExample, ts_to_date
 from tantra_examples.catalog import load_named
 from tantra_examples.harness.loader import CatalogError
+from tantra_examples.output import format_indian
 from tantra_examples.settlement import resolve_settlement_days
 
 SCHEMA = "tantra-examples/07-alpha30-backtest/v1"
@@ -269,13 +270,13 @@ def print_summary(out: dict[str, Any], result: BacktestRun) -> None:
         title="Alpha-30 equal weight",
     )
     rows = [
-        ("Capital", f"{rupees(cfg['capital_minor']):,.2f}"),
-        ("Final equity", f"{rupees(m['final_equity_minor']):,.2f}"),
+        ("Capital", format_indian(rupees(cfg["capital_minor"]))),
+        ("Final equity", format_indian(rupees(m["final_equity_minor"]))),
         ("Total return %", f"{m['total_return_pct']:+.2f}%"),
         ("CAGR %", f"{m['cagr_pct']:+.2f}%"),
         ("Max drawdown %", f"{m['max_drawdown_pct']:.2f}%"),
         ("Sharpe", f"{m['sharpe']:.3f}"),
-        ("Total fees", f"{rupees(m['total_fees_minor']):,.2f}"),
+        ("Total fees", format_indian(rupees(m["total_fees_minor"]))),
         ("Turnover", f"{m['turnover']:.3f}"),
         ("Fills", f"{m['n_fills']}"),
         ("Buys cut for cash", f"{m['n_released_unfunded']}"),

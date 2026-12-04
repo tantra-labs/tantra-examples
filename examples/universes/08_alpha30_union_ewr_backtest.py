@@ -78,6 +78,7 @@ from tantra_examples.ewr import (
     simulate,
     trade_changes,
 )
+from tantra_examples.output import format_inr
 from tantra_examples.settlement import resolve_settlement_days
 
 # Re-export engine symbols for backwards compatibility with tests and callers
@@ -285,7 +286,7 @@ class Alpha30EWRExample(TantraExample):
         )
         result.missing_data = missing
         lev_str = f", leverage {self.leverage}x" if self.leverage > 1.0 else ""
-        sip_str = f", SIP ₹{self.sip:,.0f}" if self.sip > 0 else ""
+        sip_str = f", SIP {format_inr(self.sip, decimals=0)}" if self.sip > 0 else ""
         print(f"[Model] settlement T+{settlement_days}{lev_str}{sip_str}")
         print_summary(result, self.output)
         return result

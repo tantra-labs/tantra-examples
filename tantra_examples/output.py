@@ -20,6 +20,7 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any, TextIO
 
 from tantra.display import (
@@ -36,6 +37,8 @@ __all__ = [
     "OutputFormat",
     "OutputOptions",
     "add_output_args",
+    "format_indian",
+    "format_inr",
     "print_changes",
     "print_data_notes",
     "print_equity_summary",
@@ -91,11 +94,67 @@ def resolve_output(args: argparse.Namespace | Mapping[str, Any] | None = None) -
 # ---------------------------------------------------------------------------
 
 
-def _num(v: Any, d: int = 2) -> str:
+def _indian_digits(digits: str) -> str:
+    """Group integer digits using Indian 2-2-3 lakh/crore separators."""
+    if len(digits) <= 3:
+        return digits
+    head, tail = digits[:-3], digits[-3:]
+    groups: list[str] = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return ",".join(groups) + "," + tail
+
+
+def format_indian(
+    v: Any,
+    decimals: int = 2,
+    *,
+    signed: bool = False,
+    rounding: str = ROUND_HALF_EVEN,
+) -> str:
+    """Format a number with Indian lakh/crore grouping (``12,34,567.89``)."""
     try:
-        return f"{float(v):,.{d}f}"
-    except (TypeError, ValueError):
+        dec = v if isinstance(v, Decimal) else Decimal(str(v))
+    except (ArithmeticError, TypeError, ValueError):
         return str(v)
+    if not dec.is_finite():
+        return str(v)
+    quant = Decimal(1) if decimals <= 0 else Decimal(10) ** -decimals
+    rounded = abs(dec).quantize(quant, rounding=rounding)
+    if rounded == 0:
+        sign = "+" if (signed and dec >= 0) else ""
+    else:
+        sign = "-" if dec < 0 else ("+" if signed else "")
+    text = f"{rounded:.{max(0, decimals)}f}"
+    if "." in text:
+        whole, frac = text.split(".", 1)
+        return f"{sign}{_indian_digits(whole)}.{frac}"
+    return f"{sign}{_indian_digits(text)}"
+
+
+def format_inr(v: Any, *, decimals: int = 2, signed: bool = False) -> str:
+    """Format an INR amount with ``₹`` and Indian lakh/crore grouping."""
+    try:
+        dec = v if isinstance(v, Decimal) else Decimal(str(v))
+    except (ArithmeticError, TypeError, ValueError):
+        return str(v)
+    if not dec.is_finite():
+        return str(v)
+    quant = Decimal(1) if decimals <= 0 else Decimal(10) ** -decimals
+    rounded = abs(dec).quantize(quant, rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        sign = "+" if (signed and dec >= 0) else ""
+    else:
+        sign = "-" if dec < 0 else ("+" if signed else "")
+    body = format_indian(rounded, decimals=decimals, signed=False, rounding=ROUND_HALF_UP)
+    return f"{sign}₹{body}"
+
+
+def _num(v: Any, d: int = 2) -> str:
+    return format_indian(v, decimals=d)
 
 
 def _signed(v: Any) -> str:

@@ -13,6 +13,7 @@ from tantra_strategies.sdk.sizing import EqualWeightLotPlan
 from tantra_examples.ewr.model import SimResult
 from tantra_examples.output import (
     OutputOptions,
+    format_inr,
     print_data_notes,
     print_equity_summary,
     print_metrics,
@@ -66,11 +67,11 @@ def print_lot_plan(
     pairs = [
         ("As-of session", as_of.isoformat()),
         ("Priced stocks", f"{len(prices)}"),
-        ("1-lot basket sum (1 share each)", f"₹{plan.basket_unit_cost:,.2f}"),
-        (f"{plan.lot_multiplier}-lot SIP installment", f"₹{plan.sip_budget:,.2f}"),
-        (f"Per-stock target (/{len(prices)})", f"₹{plan.per_stock_budget:,.2f}"),
-        ("Deployed in whole shares", f"₹{plan.deployed_amount:,.2f}"),
-        ("Residual cash (before sweep)", f"₹{plan.residual_cash:,.2f}"),
+        ("1-lot basket sum (1 share each)", format_inr(plan.basket_unit_cost)),
+        (f"{plan.lot_multiplier}-lot SIP installment", format_inr(plan.sip_budget)),
+        (f"Per-stock target (/{len(prices)})", format_inr(plan.per_stock_budget)),
+        ("Deployed in whole shares", format_inr(plan.deployed_amount)),
+        ("Residual cash (before sweep)", format_inr(plan.residual_cash)),
         (
             "Unaffordable (0 shares)",
             ", ".join(plan.unaffordable) if plan.unaffordable else "None",
@@ -88,10 +89,10 @@ def print_lot_plan(
     rows = [
         {
             "symbol": sym,
-            "price": f"₹{prices[sym]:,.2f}",
-            "target": f"₹{plan.per_stock_budget:,.2f}",
+            "price": format_inr(prices[sym]),
+            "target": format_inr(plan.per_stock_budget),
             "qty": int(plan.quantities[sym]),
-            "value": f"₹{plan.quantities[sym] * prices[sym]:,.2f}",
+            "value": format_inr(plan.quantities[sym] * prices[sym]),
         }
         for sym in sorted(prices, key=lambda s: prices[s], reverse=True)
     ]

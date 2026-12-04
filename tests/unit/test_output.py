@@ -11,6 +11,7 @@ import csv
 import io
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,22 @@ def _no_color(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
 
 
+def test_format_indian_and_inr_use_lakh_crore_grouping() -> None:
+    assert ex_out.format_indian(999) == "999.00"
+    assert ex_out.format_indian(1000) == "1,000.00"
+    assert ex_out.format_indian(Decimal("123456.78")) == "1,23,456.78"
+    assert ex_out.format_indian(Decimal("10659168.4"), decimals=0) == "1,06,59,168"
+    assert ex_out.format_indian(Decimal("-123456.78")) == "-1,23,456.78"
+    assert ex_out.format_indian(Decimal("123456"), decimals=0, signed=True) == "+1,23,456"
+    assert ex_out.format_indian(Decimal("-0.001")) == "0.00"
+
+    assert ex_out.format_inr(Decimal("1234567.5")) == "₹12,34,567.50"
+    assert ex_out.format_inr(1_000_000, decimals=0) == "₹10,00,000"
+    assert ex_out.format_inr(303599, decimals=0, signed=True) == "+₹3,03,599"
+    assert ex_out.format_inr(-50) == "-₹50.00"
+    assert ex_out.format_inr("n/a") == "n/a"
+
+
 def test_add_output_args_and_resolve_defaults_and_flags() -> None:
     p = argparse.ArgumentParser()
     ex_out.add_output_args(p)
@@ -96,6 +113,7 @@ def test_run_header_skips_missing_values_and_formats_capital() -> None:
         "Period",
         "2026-01-01 -> 2026-06-30",
         "Capital",
+        "10,00,000.00",
         "T+1",
     ):
         assert needle in t
@@ -107,7 +125,7 @@ def test_metrics_block_formats_by_kind_and_orders_known_first() -> None:
     ex_out.print_metrics(METRICS, o)
     t = _text(o)
     assert "+1.25%" in t and "-2.50%" in t and "1.234" in t
-    assert "1,012,500.50" in t
+    assert "10,12,500.50" in t
     assert t.index("Final value") < t.index("Sharpe") < t.index("Fills")
 
 
@@ -163,8 +181,8 @@ def test_equity_summary_reports_peak_trough_and_final() -> None:
     ex_out.print_equity_summary(CURVE, o)
     t = _text(o)
     assert "Sessions" in t and "3" in t
-    assert "1,020,000.00" in t and "2026-06-02" in t  # peak
-    assert "990,000.00" in t and "2026-06-03" in t  # trough / final
+    assert "10,20,000.00" in t and "2026-06-02" in t  # peak
+    assert "9,90,000.00" in t and "2026-06-03" in t  # trough / final
 
 
 def test_json_blocks_are_named_and_keyed() -> None:

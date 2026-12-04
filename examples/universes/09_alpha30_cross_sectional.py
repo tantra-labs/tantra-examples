@@ -72,6 +72,7 @@ from tantra_examples.artifact import write_run_json
 from tantra_examples.base import TantraExample, ts_to_date
 from tantra_examples.ewr.model import FEE_RATE
 from tantra_examples.metrics import curve_metrics, exposure_metrics
+from tantra_examples.output import format_indian
 from tantra_examples.synthetic import oscillating_bars
 
 SCHEMA = "tantra-examples/09-alpha30-cross-sectional/v1"
@@ -802,8 +803,8 @@ def print_summary(out: dict[str, Any], result: dict[str, Any]) -> None:
         title="Alpha-30 cross-sectional factor model",
     )
     rows = [
-        ("Capital", f"{cfg['initial_capital']:,.2f}"),
-        ("Final value", f"{m['final_value']:,.2f}"),
+        ("Capital", format_indian(cfg["initial_capital"])),
+        ("Final value", format_indian(m["final_value"])),
         ("Total return %", f"{m['total_return_pct']:+.2f}%"),
         ("CAGR %", f"{m['cagr_pct']:+.2f}%"),
         ("Max drawdown %", f"{m['max_drawdown_pct']:.2f}%"),

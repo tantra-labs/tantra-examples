@@ -90,7 +90,7 @@ def test_07_summary_is_a_metrics_table(capsys: pytest.CaptureFixture[str]) -> No
     out = {"config": cfg, "result": {"metrics": metrics}, "run_hash": "abc123"}
     module.print_summary(out, SimpleNamespace(test_sessions=30, warmup_sessions=10))
     text = capsys.readouterr().out
-    for needle in ("Metric", "Value", "Final equity", "1,012,500.00", "Sharpe", "1.234", "Fills"):
+    for needle in ("Metric", "Value", "Final equity", "10,12,500.00", "Sharpe", "1.234", "Fills"):
         assert needle in text
     assert "run_hash abc123" in text
     assert "2026-05-18" in text and "30 test, 10 warm-up" in text
@@ -148,7 +148,7 @@ def test_08_summary_is_a_metrics_table(capsys: pytest.CaptureFixture[str]) -> No
         "Metric",
         "Value",
         "Final value",
-        "1,012,500.50",
+        "10,12,500.50",
         "N rebalances",
         "IDEA",
         "MRF",

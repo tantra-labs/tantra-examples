@@ -76,7 +76,7 @@ from tantra_examples.ewr import (
     simulate_lot_sip,
     subtract_period,
 )
-from tantra_examples.output import OutputFormat, print_holdings, print_run_header
+from tantra_examples.output import OutputFormat, format_inr, print_holdings, print_run_header
 
 SCHEMA = "tantra-examples/10-alpha30-lot-sip/v1"
 
@@ -379,15 +379,15 @@ class Alpha30LotSipExample(TantraExample):
                             "lots": lot_n,
                             "kept": len(sim.final_holdings),
                             "sips": sim.sips_executed,
-                            "avg_sip": f"₹{sim.sip_amount:,.0f}",
-                            "invested": f"₹{sim.total_invested:,.0f}",
-                            "final": f"₹{m['final_value']:,.0f}",
-                            "pnl": f"₹{m['net_profit']:+,.0f}",
+                            "avg_sip": format_inr(sim.sip_amount, decimals=0),
+                            "invested": format_inr(sim.total_invested, decimals=0),
+                            "final": format_inr(m["final_value"], decimals=0),
+                            "pnl": format_inr(m["net_profit"], decimals=0, signed=True),
                             "xirr": f"{xirr:+.2f}%" if xirr is not None else "n/a",
                             "cagr": f"{m['cagr_pct']:+.2f}%",
                             "mdd": f"{m['max_drawdown_pct']:.2f}%",
                             "sharpe": f"{m['sharpe']:.2f}",
-                            "fees": f"₹{m['total_fees']:,.0f}",
+                            "fees": format_inr(m["total_fees"], decimals=0),
                         }
                     )
 
@@ -434,7 +434,7 @@ class Alpha30LotSipExample(TantraExample):
         if output.fmt in (OutputFormat.TABLE, OutputFormat.PLAIN):
             cap_str = f", max_sips={self.no_of_sip}" if self.no_of_sip is not None else ""
             dur_str = f", duration={self.duration}" if self.duration else ""
-            corpus_str = f"corpus ₹{corpus:,.0f}, " if corpus > 0 else ""
+            corpus_str = f"corpus {format_inr(corpus, decimals=0)}, " if corpus > 0 else ""
             lot_str = f"{eff_lots} lots" if eff_lots > 0 else "no SIP (cashless EWR)"
             cost_str = "NSE delivery" if self.apply_costs else "zero fees"
             drop_str = ", ignore_unaffordable=True" if self.ignore_unaffordable else ""

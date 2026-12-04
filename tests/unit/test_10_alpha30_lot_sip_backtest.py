@@ -162,15 +162,16 @@ def test_initial_corpus_only_does_not_assume_sips() -> None:
         end=cal[-1],
         lots=0,
         sip_period="1m",
-        initial_corpus=Decimal("60000"),
+        initial_corpus=Decimal("1000000"),
         apply_costs=False,
     )
     assert sim.sips_executed == 0
     assert sim.sip_amount == 0.0
-    assert sim.total_invested == pytest.approx(60_000.0)
+    assert sim.total_invested == pytest.approx(1_000_000.0)
     assert sim.rebalances[0]["sip_injected"] == 0.0
     assert "xirr_pct" not in sim.metrics
-    assert sim.metrics["final_value"] == pytest.approx(60_000.0)
+    assert sim.metrics["final_value"] == pytest.approx(1_000_000.0)
+    assert any("₹10,00,000.00" in note for note in sim.notes)
 
 
 def test_initial_corpus_with_lots_waits_until_after_day0_for_first_sip() -> None:
@@ -275,15 +276,37 @@ def test_reporting_matches_ewr_presets_and_json_lot_plan() -> None:
         d: {"AAA": Decimal("100"), "BBB": Decimal("250"), "CCC": Decimal("2000")} for d in cal
     }
     sim = simulate_lot_sip(
-        closes, ["AAA", "BBB", "CCC"], start=cal[0], end=cal[-1], lots=2, sip_period="1m"
+        closes,
+        ["AAA", "BBB", "CCC"],
+        start=cal[0],
+        end=cal[-1],
+        lots=2,
+        sip_period="1m",
+        initial_corpus=Decimal("100000"),
     )
     buf = io.StringIO()
     print_summary(sim, OutputOptions(fmt=OutputFormat.PLAIN, width=120, out=buf))
     text = buf.getvalue()
-    for needle in ("Rebalance Schedule", "Day 0 Funding", "Metrics", "XIRR %", "Equity curve"):
+    for needle in (
+        "Rebalance Schedule",
+        "Day 0 Funding",
+        "Metrics",
+        "XIRR %",
+        "Equity curve",
+        "1,00,000.00",
+    ):
         assert needle in text
 
-    plan = equal_weight_lot_sip_plan(closes[cal[-1]], lots=Decimal(2), basket_size=3)
+    plan = equal_weight_lot_sip_plan(closes[cal[-1]], lots=Decimal(50), basket_size=3)
+    plan_buf = io.StringIO()
+    print_lot_plan(
+        closes[cal[-1]],
+        cal[-1],
+        plan,
+        OutputOptions(fmt=OutputFormat.PLAIN, width=120, out=plan_buf),
+    )
+    assert "₹1,17,500.00" in plan_buf.getvalue()
+
     json_buf = io.StringIO()
     print_lot_plan(
         closes[cal[-1]],
