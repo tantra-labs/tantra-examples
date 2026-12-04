@@ -1,4 +1,4 @@
-"""tantra_examples.bars: bucket bars into a higher timeframe (OHLC aggregation).
+"""tantra_examples.bars: bucket bars into a higher timeframe and load daily equity closes.
 
 Tantra has no resampler of its own, and none of the examples may reach for the
 network to get higher-timeframe bars: an aggregation example has to show the
@@ -13,12 +13,21 @@ stamp the Parquet store uses for daily bars.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Sequence
+from decimal import Decimal
+from pathlib import Path
 
 from tantra.bar import Bar
 from tantra.instrument import InstrumentId
 
-__all__ = ["SUPPORTED_TIMEFRAMES", "aggregate", "bucket_start", "timeframe_seconds"]
+__all__ = [
+    "SUPPORTED_TIMEFRAMES",
+    "aggregate",
+    "bucket_start",
+    "load_daily_closes",
+    "timeframe_seconds",
+]
 
 _NS_PER_SECOND = 1_000_000_000
 _SECONDS = {
@@ -99,5 +108,62 @@ def _merge(series: list[Bar]) -> Bar:
         max(bar.high for bar in series),
         min(bar.low for bar in series),
         last.close,
-        sum(bar.volume for bar in series),
+        sum((bar.volume for bar in series), Decimal(0)),
     )
+
+
+def load_daily_closes(
+    data_dir: Path,
+    symbols: Sequence[str],
+    *,
+    exchange: str = "NSE",
+    start: dt.date | None = None,
+    end: dt.date | None = None,
+) -> dict[dt.date, dict[str, Decimal]]:
+    """Load exact ``Decimal`` daily closes from Lakehouse v3 views or ``ParquetBarStore``.
+
+    Prefers ``<data_dir>/views/market/bars/exchange=<EXCHANGE>/asset_class=equity/timeframe=1d``
+    via Polars pushdown and falls back to ``ParquetBarStore`` when views are absent.
+    """
+    tf_dir = (
+        data_dir
+        / "views"
+        / "market"
+        / "bars"
+        / f"exchange={exchange}"
+        / "asset_class=equity"
+        / "timeframe=1d"
+    )
+    if tf_dir.is_dir():
+        import polars as pl
+
+        pattern = str(tf_dir / "year=*" / "*.parquet")
+        lf = pl.scan_parquet(pattern).filter(pl.col("symbol").is_in(list(symbols)))
+        if start is not None:
+            lf = lf.filter(pl.col("trade_date") >= start)
+        if end is not None:
+            lf = lf.filter(pl.col("trade_date") <= end)
+        df = lf.select(["trade_date", "symbol", "close"]).sort(["trade_date", "symbol"]).collect()
+        by_date: dict[dt.date, dict[str, Decimal]] = {}
+        for trade_date, symbol, close in df.iter_rows():
+            px = close if isinstance(close, Decimal) else Decimal(str(close))
+            if px > 0:
+                by_date.setdefault(trade_date, {})[symbol] = px
+        return by_date
+
+    from tantra.coverage import DateInterval
+    from tantra.store import ParquetBarStore
+
+    from tantra_examples.base import ts_to_date
+
+    store = ParquetBarStore(data_dir)
+    s_date = start or dt.date(2005, 1, 1)
+    e_date = (end or dt.datetime.now(dt.UTC).date()) + dt.timedelta(days=1)
+    interval = DateInterval(s_date, e_date)
+    by_date = {}
+    for sym in symbols:
+        for bar in store.read(InstrumentId(sym, exchange), "1D", interval):
+            day = ts_to_date(bar.ts)
+            if bar.close > 0:
+                by_date.setdefault(day, {})[sym] = bar.close
+    return dict(sorted(by_date.items()))

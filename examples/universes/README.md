@@ -36,6 +36,8 @@ registered universe and the workspace has no member list (it never invents one).
 | 08 | `08_alpha30_union_ewr_backtest.py` | `Alpha30EWRExample` (hand-rolled)                 | Hand-rolled equal-weight rebalancer (close fills, flat fee)      |
 | 09 | `09_alpha30_cross_sectional.py`    | Cross-sectional factor model                      | Momentum-minus-volatility factor scores, monthly top-decile      |
 |    |                                     |                                                    | rebalance; zero-copy Arrow reads over the Parquet lakehouse      |
+| 10 | `10_alpha30_lot_sip_backtest.py`   | `Alpha30LotSipExample` (`EqualWeightLotSip`)       | Whole-share dynamic lot-sized SIP (`L * sum(P_i)` / 30 / `P_i`), |
+|    |                                     |                                                    | `--duration 2y` / `--no-of-sip 10`, shared `ewr` reporting       |
 
 ## Running them
 
@@ -50,7 +52,11 @@ python examples/universes/07_alpha30_backtest.py --test-start 2026-06-01 --test-
     --out-dir /tmp/alpha30
 python examples/universes/08_alpha30_union_ewr_backtest.py --start 2026-01-01 --end 2026-09-23
 python examples/universes/09_alpha30_cross_sectional.py --bars 252 --seed 42 --out /tmp/cross_sectional.json
-pytest tests/unit -q -k "table_output or 08_adds_sells or 08_settlement or 09_alpha30_cross_sectional"
+python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --sip-period 1m --duration 2y
+python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --sip-period 2m --duration 2y --no-of-sip 10
+python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --duration 2y \
+    --sweep-lots 2,3,4,5,6 --sweep-periods 1w,2w,1m,3m
+pytest tests/unit -q -k "table_output or 08_adds_sells or 08_settlement or 09_alpha30_cross_sectional or 10_alpha30_lot_sip"
 ```
 
 ### 09 — Cross-sectional factor model
@@ -62,6 +68,22 @@ equal weights inside the selection. It mirrors `08`'s ewr conventions (shared ca
 whole shares, per-side fee, sells before buys) and reads lakehouse bars through a single
 zero-copy duckdb `read_parquet` query when a catalog directory is passed; otherwise it
 runs on deterministic synthetic bars.
+
+### 10 — Dynamic lot-sized equal-weight SIP (whole shares)
+
+`10_alpha30_lot_sip_backtest.py` delegates to `tantra_examples.ewr.simulate_lot_sip`,
+`tantra_examples.ewr.print_summary`, and `tantra_examples.bars.load_daily_closes` so
+reports match `08_alpha30_union_ewr_backtest.py`:
+
+1. Compute the 1-lot basket unit cost $S_t = \sum P_i(t)$ (cost of 1 share of each member).
+2. Scale by `--lots` $L$ (e.g. `2` to `6`): $\text{SIP}_t = L \cdot S_t$.
+3. Allocate $\text{equity}_t / N$ per stock and floor-divide by $P_i(t)$ (skipping stocks
+   above the per-stock target until the corpus grows enough; sweeping residual cash into
+   underweight affordable stocks unless `--no-sweep` is passed).
+4. Execute sells before buys across `--duration` (default `2y`) and/or up to
+   `--no-of-sip` installments (e.g. `10`), continuing cashless rebalances for the rest of
+   the horizon, and render the shared **Rebalance Schedule**, **Metrics**, and
+   **Equity curve** report.
 
 ## 01 – 03  Core concepts
 

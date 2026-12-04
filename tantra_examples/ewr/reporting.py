@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
+from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
+
+from tantra.display import Column, OutputFormat, render, render_kv
+from tantra_strategies.sdk.sizing import EqualWeightLotPlan
 
 from tantra_examples.ewr.model import SimResult
 from tantra_examples.output import (
@@ -47,6 +53,62 @@ def rebalance_changes(rebalances: list[dict[str, Any]]) -> list[dict[str, Any]]:
         adds, sells = trade_changes(g["trades"])
         out.append({"date": g["date"], "adds": adds, "sells": sells})
     return out
+
+
+def print_lot_plan(
+    prices: Mapping[str, Decimal],
+    as_of: dt.date,
+    plan: EqualWeightLotPlan,
+    opts: OutputOptions | None = None,
+) -> None:
+    """Print the whole-share dynamic lot allocation summary and per-stock breakdown."""
+    opts = opts or OutputOptions()
+    pairs = [
+        ("As-of session", as_of.isoformat()),
+        ("Priced stocks", f"{len(prices)}"),
+        ("1-lot basket sum (1 share each)", f"₹{plan.basket_unit_cost:,.2f}"),
+        (f"{plan.lot_multiplier}-lot SIP installment", f"₹{plan.sip_budget:,.2f}"),
+        (f"Per-stock target (/{len(prices)})", f"₹{plan.per_stock_budget:,.2f}"),
+        ("Deployed in whole shares", f"₹{plan.deployed_amount:,.2f}"),
+        ("Residual cash (before sweep)", f"₹{plan.residual_cash:,.2f}"),
+        (
+            "Unaffordable (0 shares)",
+            ", ".join(plan.unaffordable) if plan.unaffordable else "None",
+        ),
+    ]
+    if opts.fmt in (OutputFormat.TABLE, OutputFormat.PLAIN):
+        render_kv(
+            pairs,
+            title=f"Dynamic Lot Plan ({plan.lot_multiplier} lots)",
+            out=opts.out,
+            width=opts.width,
+            plain=opts.fmt is OutputFormat.PLAIN,
+        )
+
+    rows = [
+        {
+            "symbol": sym,
+            "price": f"₹{prices[sym]:,.2f}",
+            "target": f"₹{plan.per_stock_budget:,.2f}",
+            "qty": int(plan.quantities[sym]),
+            "value": f"₹{plan.quantities[sym] * prices[sym]:,.2f}",
+        }
+        for sym in sorted(prices, key=lambda s: prices[s], reverse=True)
+    ]
+    render(
+        rows,
+        [
+            Column("symbol", "Symbol"),
+            Column("price", "Price", align="right"),
+            Column("target", "Target/Stock", align="right"),
+            Column("qty", "Whole Qty", align="right"),
+            Column("value", "Buy Value", align="right"),
+        ],
+        fmt=opts.fmt,
+        title=f"Per-Stock Lot Breakdown ({as_of.isoformat()}, {plan.lot_multiplier} lots)",
+        out=opts.out,
+        width=opts.width,
+    )
 
 
 def print_summary(result: SimResult, opts: OutputOptions | None = None) -> None:
