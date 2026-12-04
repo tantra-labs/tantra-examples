@@ -161,7 +161,7 @@ class TantraExample:
         start: dt.date | None = None,
         end: dt.date | None = None,
     ) -> list[Bar]:
-        """Load bars for instruments within date range."""
+        """Load bars from ``ParquetBarStore``, falling back to Lakehouse v3 ``views/``."""
         start = start or self.start_date
         end = end or self.end_date
         interval = DateInterval(start, end + dt.timedelta(days=1))
@@ -181,6 +181,11 @@ class TantraExample:
                 )
                 for b in loaded
             )
+        if not bars and self.timeframe.upper() == "1D":
+            from tantra_examples.bars import load_daily_bars
+
+            root = Path(self.data_dir) if self.data_dir is not None else find_data_root(REPO_ROOT)
+            return load_daily_bars(root, instruments, start=start, end=end)
         bars.sort(key=lambda x: (x.ts, x.instrument_id.symbol))
         return bars
 

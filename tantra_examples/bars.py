@@ -1,4 +1,4 @@
-"""tantra_examples.bars: bucket bars into a higher timeframe and load daily equity closes.
+"""tantra_examples.bars: bucket bars into a higher timeframe and load daily equity bars/closes.
 
 Tantra has no resampler of its own, and none of the examples may reach for the
 network to get higher-timeframe bars: an aggregation example has to show the
@@ -25,6 +25,7 @@ __all__ = [
     "SUPPORTED_TIMEFRAMES",
     "aggregate",
     "bucket_start",
+    "load_daily_bars",
     "load_daily_closes",
     "timeframe_seconds",
 ]
@@ -112,6 +113,69 @@ def _merge(series: list[Bar]) -> Bar:
     )
 
 
+def _views_1d_dir(data_dir: Path, exchange: str) -> Path:
+    return (
+        data_dir
+        / "views"
+        / "market"
+        / "bars"
+        / f"exchange={exchange}"
+        / "asset_class=equity"
+        / "timeframe=1d"
+    )
+
+
+def load_daily_bars(
+    data_dir: Path,
+    instruments: Sequence[InstrumentId],
+    *,
+    start: dt.date | None = None,
+    end: dt.date | None = None,
+) -> list[Bar]:
+    """Load exact ``Decimal`` OHLCV daily :class:`Bar` objects from Lakehouse v3 ``views/``."""
+    if not instruments:
+        return []
+    by_exchange: dict[str, dict[str, InstrumentId]] = {}
+    for iid in instruments:
+        by_exchange.setdefault(iid.exchange, {})[iid.symbol] = iid
+
+    import polars as pl
+
+    out: list[Bar] = []
+    for exchange, sym_map in by_exchange.items():
+        tf_dir = _views_1d_dir(data_dir, exchange)
+        if not tf_dir.is_dir():
+            continue
+        lf = pl.scan_parquet(str(tf_dir / "year=*" / "*.parquet")).filter(
+            pl.col("symbol").is_in(list(sym_map))
+        )
+        if start is not None:
+            lf = lf.filter(pl.col("trade_date") >= start)
+        if end is not None:
+            lf = lf.filter(pl.col("trade_date") <= end)
+        df = lf.select(
+            [
+                "symbol",
+                pl.col("ts").dt.epoch("ns").alias("ts_ns"),
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+            ]
+        ).collect()
+        for sym, ts_ns, op, hi, lo, cl, vol in df.iter_rows():
+            iid = sym_map[sym]
+            o_d = op if isinstance(op, Decimal) else Decimal(str(op))
+            h_d = hi if isinstance(hi, Decimal) else Decimal(str(hi))
+            l_d = lo if isinstance(lo, Decimal) else Decimal(str(lo))
+            c_d = cl if isinstance(cl, Decimal) else Decimal(str(cl))
+            v_d = vol if isinstance(vol, Decimal) else Decimal(str(vol))
+            out.append(Bar(iid, int(ts_ns), o_d, h_d, l_d, c_d, v_d))
+    out.sort(key=lambda b: (b.ts, b.instrument_id.symbol))
+    return out
+
+
 def load_daily_closes(
     data_dir: Path,
     symbols: Sequence[str],
@@ -125,15 +189,7 @@ def load_daily_closes(
     Prefers ``<data_dir>/views/market/bars/exchange=<EXCHANGE>/asset_class=equity/timeframe=1d``
     via Polars pushdown and falls back to ``ParquetBarStore`` when views are absent.
     """
-    tf_dir = (
-        data_dir
-        / "views"
-        / "market"
-        / "bars"
-        / f"exchange={exchange}"
-        / "asset_class=equity"
-        / "timeframe=1d"
-    )
+    tf_dir = _views_1d_dir(data_dir, exchange)
     if tf_dir.is_dir():
         import polars as pl
 

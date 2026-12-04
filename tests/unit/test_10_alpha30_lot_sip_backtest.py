@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tantra.instrument import InstrumentId
 
+from tantra_examples.base import TantraExample
 from tantra_examples.ewr import (
     SimResult,
     add_period,
@@ -124,6 +126,75 @@ def test_simulate_lot_sip_returns_simresult_and_caps_sips() -> None:
     assert {s: q for s, q in held.items() if q > 0} == sim.final_holdings
 
 
+def test_ignore_unaffordable_in_first_sip_drops_outlier_permanently() -> None:
+    # Day 0: AAA=100, BBB=200, CCC=4700 -> sum=5000, lots=2 -> per_stock=3333.33 -> CCC fails
+    # With ignore_unaffordable=True, CCC is dropped on SIP #1 and stays excluded later
+    cal = _weekday_dates(dt.date(2026, 1, 1), 70)
+    closes_by_date = {
+        day: {"AAA": Decimal("100"), "BBB": Decimal("200"), "CCC": Decimal("4700")} for day in cal
+    }
+    sim = simulate_lot_sip(
+        closes_by_date,
+        ["AAA", "BBB", "CCC"],
+        start=cal[0],
+        end=cal[-1],
+        lots=2,
+        sip_period="1m",
+        ignore_unaffordable=True,
+        apply_costs=False,
+    )
+    assert "CCC" not in sim.final_holdings
+    assert "CCC" in sim.never_held
+    # Subsequent SIPs sum only AAA + BBB = 300 -> lots=2 -> ₹600 per SIP
+    assert sim.rebalances[0]["sip_injected"] == pytest.approx(600.0)
+    assert any("Ignored unaffordable" in note and "CCC" in note for note in sim.notes)
+
+
+def test_initial_corpus_only_does_not_assume_sips() -> None:
+    cal = _weekday_dates(dt.date(2026, 1, 1), 70)
+    closes_by_date = {
+        day: {"AAA": Decimal("100"), "BBB": Decimal("200"), "CCC": Decimal("300")} for day in cal
+    }
+    sim = simulate_lot_sip(
+        closes_by_date,
+        ["AAA", "BBB", "CCC"],
+        start=cal[0],
+        end=cal[-1],
+        lots=0,
+        sip_period="1m",
+        initial_corpus=Decimal("60000"),
+        apply_costs=False,
+    )
+    assert sim.sips_executed == 0
+    assert sim.sip_amount == 0.0
+    assert sim.total_invested == pytest.approx(60_000.0)
+    assert sim.rebalances[0]["sip_injected"] == 0.0
+    assert "xirr_pct" not in sim.metrics
+    assert sim.metrics["final_value"] == pytest.approx(60_000.0)
+
+
+def test_initial_corpus_with_lots_waits_until_after_day0_for_first_sip() -> None:
+    cal = _weekday_dates(dt.date(2026, 1, 1), 70)  # 2026-01-01 -> 2026-04-08 (3 monthly SIPs)
+    closes_by_date = {
+        day: {"AAA": Decimal("100"), "BBB": Decimal("200"), "CCC": Decimal("700")} for day in cal
+    }
+    sim = simulate_lot_sip(
+        closes_by_date,
+        ["AAA", "BBB", "CCC"],
+        start=cal[0],
+        end=cal[-1],
+        lots=2,
+        sip_period="1m",
+        initial_corpus=Decimal("30000"),
+        apply_costs=False,
+    )
+    assert sim.rebalances[0]["sip_injected"] == 0.0
+    assert sim.rebalances[0]["value_before"] == pytest.approx(30_000.0)
+    assert sim.sips_executed == 3  # Feb 2, Mar 2, Apr 1 after Day-0 corpus
+    assert sim.rebalances[1]["sip_injected"] == pytest.approx(2_000.0)
+    assert sim.total_invested == pytest.approx(36_000.0)
+
+
 def test_lot_sip_cli_parses_2y_and_10_sips(ex: Any) -> None:
     app = ex.Alpha30LotSipExample()
     args = app.parse_args(
@@ -137,6 +208,7 @@ def test_lot_sip_cli_parses_2y_and_10_sips(ex: Any) -> None:
             "--no-of-sip",
             "10",
             "--no-sweep",
+            "--ignore-unaffordable",
             "--show-lot-plan",
             "--show-holdings",
         ]
@@ -146,8 +218,53 @@ def test_lot_sip_cli_parses_2y_and_10_sips(ex: Any) -> None:
     assert args.duration == "2y"
     assert args.no_of_sip == 10
     assert args.sweep is False
+    assert args.ignore_unaffordable is True
     assert args.show_lot_plan is True
     assert args.show_holdings is True
+    assert app.resolve_effective_lots(Decimal(0)) == 5
+
+    corpus_only = ex.Alpha30LotSipExample()
+    corpus_only.parse_args(["--initial-corpus", "1000000"])
+    assert corpus_only.resolve_effective_lots(Decimal(1_000_000)) == 0
+
+    corpus_plus_sip = ex.Alpha30LotSipExample()
+    corpus_plus_sip.parse_args(["--initial-corpus", "1000000", "--lots", "3"])
+    assert corpus_plus_sip.resolve_effective_lots(Decimal(1_000_000)) == 3
+
+
+def test_load_bars_falls_back_to_lakehouse_v3_views(tmp_path: Path) -> None:
+    import polars as pl
+
+    view_dir = (
+        tmp_path
+        / "views"
+        / "market"
+        / "bars"
+        / "exchange=NSE"
+        / "asset_class=equity"
+        / "timeframe=1d"
+        / "year=2026"
+    )
+    view_dir.mkdir(parents=True)
+    ts = dt.datetime(2026, 1, 2, 3, 45, tzinfo=dt.UTC)
+    pl.DataFrame(
+        {
+            "symbol": ["AAA"],
+            "trade_date": [dt.date(2026, 1, 2)],
+            "ts": [ts],
+            "open": [Decimal("100.00")],
+            "high": [Decimal("105.00")],
+            "low": [Decimal("99.00")],
+            "close": [Decimal("104.00")],
+            "volume": [Decimal("1000")],
+        }
+    ).write_parquet(view_dir / "part-0.parquet")
+
+    app = TantraExample(data_dir=tmp_path)
+    bars = app.load_bars([InstrumentId("AAA", "NSE")], dt.date(2026, 1, 1), dt.date(2026, 1, 5))
+    assert len(bars) == 1
+    assert bars[0].instrument_id.symbol == "AAA"
+    assert bars[0].close == Decimal("104.00")
 
 
 def test_reporting_matches_ewr_presets_and_json_lot_plan() -> None:
