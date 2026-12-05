@@ -473,7 +473,7 @@ def run(
     )
     metrics = curve_metrics(equity_curve, initial_capital)
     turnover_notional = sum(t["notional"] for t in trades)
-    exposure = exposure_metrics(equity_curve, turnover_notional)
+    exposure = {k: float(v) for k, v in exposure_metrics(equity_curve, turnover_notional).items()}
     factors = _factor_scores(bars_by_symbol, sessions[-1], min_history_bars)
 
     summary = {
@@ -675,7 +675,7 @@ def run_cross_sectional(
         equity_curve.append({"date": d.isoformat(), "value": curve_value, "cash": cash})
 
     metrics = curve_metrics(equity_curve, initial_capital)
-    exposure = exposure_metrics(equity_curve, traded_notional)
+    exposure = {k: float(v) for k, v in exposure_metrics(equity_curve, traded_notional).items()}
     factors = _factor_scores(bars_by_symbol, sessions[-1], min_history_bars)
     n_with_data = sum(1 for symbol in symbols if len(bars_by_symbol[symbol]) >= min_history_bars)
     return {

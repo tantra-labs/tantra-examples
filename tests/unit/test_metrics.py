@@ -86,5 +86,7 @@ def test_xirr_omitted_without_cash_inflows() -> None:
 def test_exposure_metrics() -> None:
     m = exposure_metrics(CURVE, traded_notional=215.0)
     mean_value = (100 + 110 + 99 + 121) / 4
-    assert m["turnover"] == pytest.approx(215.0 / mean_value)
-    assert m["avg_cash_pct"] == pytest.approx(100 * (10 / 100 + 10 / 110 + 20 / 99 + 0 / 121) / 4)
+    assert float(m["turnover"]) == pytest.approx(215.0 / mean_value)
+    assert float(m["avg_cash_pct"]) == pytest.approx(
+        100 * (10 / 100 + 10 / 110 + 20 / 99 + 0 / 121) / 4
+    )

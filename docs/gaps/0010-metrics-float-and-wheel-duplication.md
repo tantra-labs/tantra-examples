@@ -1,6 +1,6 @@
 # 0010 — `metrics.py` claims exact Decimal but ships float metrics duplicating the wheel
 
-**Status**: open
+**Status**: open (partial: items 1, 2, 4 done; item 3 optimizer examples still open)
 **Filed**: 2026-11-23 — workspace design review (root plan 0021) · **Kind**: duplication · **Severity**: medium
 **Plan**: [0006](../plans/0006-design-review-2026-11.md)
 
@@ -24,6 +24,11 @@ The zero-floats policy (`.agents/rules/interface-first-and-modularity.md` sectio
 4. Fix the module docstring to match what remains.
 
 **Verification**: a `hypothesis` test in `tests/unit/` comparing the retargeted metrics with the wheel's on random Decimal curves; `ruff check .`, `mypy tantra_examples`, `pytest -q tests/unit`; update any snapshot goldens that change.
+
+## Progress (root gap 0015 step 6)
+
+- Done: `exposure_metrics` / `max_drawdown` / `sharpe_ratio` / `sortino_ratio` are Decimal; Sharpe and drawdown delegate to the wheel's `curve_sharpe_max_drawdown`; `capital` params and the duplicated returns block removed; one `SESSIONS_PER_YEAR`; module docstring fixed. Callers convert to float only at the dict/JSON boundary. Tests: `tests/unit/test_metrics_decimal.py`.
+- Still open: item 3 (`examples/optimizer/01_*.py`, `02_*.py` float P&L). Also `curve_metrics`/`_xirr` remain a float port (documented in the module banner).
 
 ## Related
 

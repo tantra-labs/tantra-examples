@@ -1,8 +1,10 @@
 """Performance metrics: exact ``Decimal`` equity and trade statistics.
 
-Statistical ratios (Sharpe/Sortino/Calmar) are dimensionless but are still
-computed with ``Decimal`` (``Decimal.sqrt``) to keep every numeric output exact
-and free of binary floating point.
+``compute_metrics`` / ``fills_equity_curve`` are exact ``Decimal``. The public
+``exposure_metrics`` / ``max_drawdown`` / ``sharpe_ratio`` / ``sortino_ratio``
+helpers also return ``Decimal`` (Sharpe and drawdown come from the wheel's
+``tantra.algo_analytics.metrics``). ``curve_metrics`` and ``_xirr`` below remain a
+float session-statistics port (see the zero-float exception banner).
 """
 
 from __future__ import annotations
@@ -14,6 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
+
+from tantra.algo_analytics.metrics import curve_sharpe_max_drawdown
 
 from tantra_examples._compat import D
 
@@ -307,70 +311,61 @@ def curve_metrics(
     return out
 
 
-def exposure_metrics(curve: Sequence[dict[str, Any]], traded_notional: float) -> dict[str, float]:
+def _dec(x: Decimal | int | str | float) -> Decimal:
+    """Exact Decimal from a curve value (floats go through ``str`` so 0.1 stays 0.1)."""
+    return x if isinstance(x, Decimal) else Decimal(str(x))
+
+
+def _curve_values(curve: Sequence[Mapping[str, Any]]) -> list[Decimal]:
+    return [_dec(p["value"]) for p in curve]
+
+
+def exposure_metrics(
+    curve: Sequence[Mapping[str, Any]], traded_notional: Decimal | int | str | float
+) -> dict[str, Decimal]:
     """Turnover (traded notional / mean equity) and mean cash share of equity, in %."""
     if not curve:
         raise ValueError("exposure_metrics needs at least one point")
-    mean_value = sum(p["value"] for p in curve) / len(curve)
+    n = Decimal(len(curve))
+    mean_value = sum(_curve_values(curve), Decimal(0)) / n
+    cash_share = sum((_dec(p["cash"]) / _dec(p["value"]) for p in curve), Decimal(0))
     return {
-        "turnover": traded_notional / mean_value,
-        "avg_cash_pct": 100 * sum(p["cash"] / p["value"] for p in curve) / len(curve),
+        "turnover": _dec(traded_notional) / mean_value,
+        "avg_cash_pct": 100 * cash_share / n,
     }
 
 
-def max_drawdown(curve: Sequence[dict[str, Any]]) -> float:
-    """Maximum drawdown as a negative percentage (<= 0)."""
-    if not curve:
-        return 0.0
-    values = [p["value"] for p in curve]
-    peak = values[0]
-    max_dd = 0.0
-    for v in values:
-        peak = max(peak, v)
-        if peak:
-            max_dd = min(max_dd, v / peak - 1.0)
-    return 100 * max_dd
-
-
-def sharpe_ratio(curve: Sequence[dict[str, Any]], capital: float) -> float:
-    """Sharpe ratio (annualized over 252 sessions, zero risk-free, sample std)."""
+def max_drawdown(curve: Sequence[Mapping[str, Any]]) -> Decimal:
+    """Maximum drawdown as a negative percentage (<= 0), via the wheel."""
     if len(curve) < 2:
-        return 0.0
-    values = [p["value"] for p in curve]
-    rets = [
-        (values[i] - values[i - 1]) / values[i - 1]
-        for i in range(1, len(values))
-        if values[i - 1] != 0
-    ]
-    n = len(rets)
-    if n > 1:
-        mean = sum(rets) / n
-        var = sum((r - mean) ** 2 for r in rets) / (n - 1)
-        std = math.sqrt(var)
-        return (mean / std) * math.sqrt(SESSIONS_PER_YEAR) if std > 0 else 0.0
-    return 0.0
+        return Decimal(0)
+    _, dd = curve_sharpe_max_drawdown(_curve_values(curve), SESSIONS_PER_YEAR)
+    return -100 * dd
 
 
-def sortino_ratio(curve: Sequence[dict[str, Any]], capital: float) -> float:
-    """Sortino ratio (annualized over 252 sessions, zero risk-free target).
+def sharpe_ratio(curve: Sequence[Mapping[str, Any]]) -> Decimal:
+    """Sharpe ratio (annualized over 252 sessions, zero risk-free, sample std), via the wheel."""
+    if len(curve) < 2:
+        return Decimal(0)
+    sharpe, _ = curve_sharpe_max_drawdown(_curve_values(curve), SESSIONS_PER_YEAR)
+    return sharpe
+
+
+def sortino_ratio(curve: Sequence[Mapping[str, Any]]) -> Decimal:
+    """Sortino ratio (annualized over 252 sessions, zero risk-free target), pure Decimal.
 
     Like :func:`sharpe_ratio` but the denominator is the downside deviation (sample std of
-    negative session returns only). A curve with no downside returns reports 0.0, mirroring
-    :func:`sharpe_ratio` when there is no variance.
+    negative session returns only). A curve with no downside returns reports 0, mirroring
+    :func:`sharpe_ratio` when there is no variance. (The wheel has no Sortino.)
     """
-    if len(curve) < 2:
-        return 0.0
-    values = [p["value"] for p in curve]
-    rets = [
-        (values[i] - values[i - 1]) / values[i - 1]
-        for i in range(1, len(values))
-        if values[i - 1] != 0
-    ]
+    values = _curve_values(curve)
+    if len(values) < 2:
+        return Decimal(0)
+    rets = _returns(values)
     downside = [r for r in rets if r < 0]
     n = len(downside)
-    if n == 0:
-        return 0.0
-    mean = sum(rets) / len(rets)
-    var = sum(r * r for r in downside) / (n - 1) if n > 1 else 0.0
-    std = math.sqrt(var)
-    return (mean / std) * math.sqrt(SESSIONS_PER_YEAR) if std > 0 else 0.0
+    if n < 2:
+        return Decimal(0)
+    mean = sum(rets, Decimal(0)) / len(rets)
+    std = (sum((r * r for r in downside), Decimal(0)) / (n - 1)).sqrt()
+    return mean / std * Decimal(SESSIONS_PER_YEAR).sqrt() if std > 0 else Decimal(0)

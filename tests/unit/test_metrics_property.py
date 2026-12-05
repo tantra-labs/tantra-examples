@@ -52,8 +52,8 @@ _scale = st.floats(min_value=0.5, max_value=2.0, allow_nan=False, allow_infinity
 @given(values=_pos_values, factor=_scale)
 def test_sharpe_is_scale_invariant(values, factor):
     """Multiplying every equity value by a constant must not change the Sharpe ratio."""
-    base = sharpe_ratio(_curve(values), 100_000.0)
-    scaled = sharpe_ratio(_curve([v * factor for v in values]), 100_000.0 * factor)
+    base = float(sharpe_ratio(_curve(values)))
+    scaled = float(sharpe_ratio(_curve([v * factor for v in values])))
     assert base == pytest.approx(scaled, rel=1e-5, abs=1e-6)
 
 
@@ -61,7 +61,7 @@ def test_sharpe_is_scale_invariant(values, factor):
 @given(values=_pos_values)
 def test_max_drawdown_is_never_positive(values):
     """Drawdown is reported as a negative percentage (<= 0) and bounded below by -100."""
-    dd = max_drawdown(_curve(values))
+    dd = float(max_drawdown(_curve(values)))
     assert -100.0 <= dd <= 0.0
 
 
@@ -70,7 +70,7 @@ def test_max_drawdown_is_never_positive(values):
 def test_monotonic_curve_has_zero_drawdown(values):
     """A strictly increasing equity curve never draws down."""
     curve = _curve(sorted(values))
-    assert max_drawdown(curve) == pytest.approx(0.0, abs=1e-12)
+    assert float(max_drawdown(curve)) == pytest.approx(0.0, abs=1e-12)
 
 
 @settings(max_examples=300, deadline=None)
@@ -78,7 +78,7 @@ def test_monotonic_curve_has_zero_drawdown(values):
 def test_sortino_zero_when_no_downside(values):
     """With no negative session returns the downside deviation is zero and Sortino is 0.0."""
     curve = _curve(sorted(values))  # non-decreasing -> no negative returns
-    assert sortino_ratio(curve, 100_000.0) == pytest.approx(0.0, abs=1e-12)
+    assert float(sortino_ratio(curve)) == pytest.approx(0.0, abs=1e-12)
 
 
 @settings(max_examples=300, deadline=None)
@@ -88,10 +88,10 @@ def test_curve_metrics_sharpe_matches_sharpe_ratio(values):
     capital = 100_000.0
     curve = _curve(values, capital=capital)
     assert curve_metrics(curve, capital)["sharpe"] == pytest.approx(
-        sharpe_ratio(curve, capital), abs=1e-9
+        float(sharpe_ratio(curve)), abs=1e-9
     )
     assert curve_metrics(curve, capital)["max_drawdown_pct"] == pytest.approx(
-        max_drawdown(curve), abs=1e-9
+        float(max_drawdown(curve)), abs=1e-9
     )
 
 
@@ -129,4 +129,4 @@ def test_fixed_fractional_sizing_risk_invariant(equity, risk_pct, price, stop_pc
 def test_sortino_at_least_sharpe_when_returns_non_negative(values):
     """When all returns are non-negative, Sortino (no downside) is 0 and >= any negative Sharpe."""
     curve = _curve(sorted(values))
-    assert sortino_ratio(curve, 100_000.0) >= min(sharpe_ratio(curve, 100_000.0), 0.0)
+    assert sortino_ratio(curve) >= min(sharpe_ratio(curve), 0)

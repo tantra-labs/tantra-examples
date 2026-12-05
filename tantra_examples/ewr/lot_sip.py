@@ -215,7 +215,9 @@ def simulate_lot_sip(
         cash_inflows=cash_inflows,
         total_invested=float(total_invested),
     )
-    exposure = exposure_metrics(result.equity_curve, traded_notional)
+    exposure = {
+        k: float(v) for k, v in exposure_metrics(result.equity_curve, traded_notional).items()
+    }
     result.metrics = {
         **c_metrics,
         "n_rebalances": float(max(0, len(result.rebalances) - 1)),

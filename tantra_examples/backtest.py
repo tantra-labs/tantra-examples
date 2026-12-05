@@ -329,7 +329,10 @@ class BacktestRun:
         last = self.curve[-1]
         return {
             **curve_metrics(curve, capital),
-            **exposure_metrics(curve, float(_major(self.traded_notional_minor))),
+            **{
+                k: float(v)
+                for k, v in exposure_metrics(curve, _major(self.traded_notional_minor)).items()
+            },
             "final_equity_minor": last["equity_minor"],
             "final_cash_minor": last["cash_minor"],
             "positions_value_minor": last["positions_value_minor"],

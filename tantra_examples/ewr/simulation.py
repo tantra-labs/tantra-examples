@@ -275,7 +275,9 @@ def simulate(
     total_fees = sum(t["fee"] for r in result.rebalances for t in r["trades"])
 
     n_rebalances = len({r["date"] for r in result.rebalances if r.get("leg") != "buy"}) - 1
-    exposure = exposure_metrics(result.equity_curve, traded_notional)
+    exposure = {
+        k: float(v) for k, v in exposure_metrics(result.equity_curve, traded_notional).items()
+    }
     result.metrics = {
         **curve_metrics(
             result.equity_curve,
