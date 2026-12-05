@@ -32,6 +32,7 @@ from __future__ import annotations
 import random
 import sys
 from datetime import UTC
+from decimal import Decimal
 from typing import Any
 
 from tantra.base import Strategy
@@ -42,7 +43,7 @@ from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
 
-CAPITAL = 100_000.0
+CAPITAL = Decimal("100000")
 
 
 class RsiMeanReversion(Strategy):
@@ -56,7 +57,7 @@ class RsiMeanReversion(Strategy):
         oversold: int = 30,
         overbought: int = 70,
         lookback: int = 10,
-        capital: float = CAPITAL,
+        capital: Decimal = CAPITAL,
     ) -> None:
         super().__init__()
         self.capital = capital
@@ -66,7 +67,7 @@ class RsiMeanReversion(Strategy):
         self.lookback = lookback
 
         self.rsi = Rsi(rsi_period)
-        self.recent_closes: list[float] = []
+        self.recent_closes: list[Decimal] = []
 
     def on_bar(self, bar, ctx: Any = None) -> None:
         rsi_val = self.rsi.update(bar.close)
@@ -83,7 +84,7 @@ class RsiMeanReversion(Strategy):
         # Entry: RSI oversold
         if position <= 0 and rsi_val < self.oversold:
             if len(self.recent_closes) >= self.lookback:
-                qty = int(self.capital // float(bar.close))
+                qty = int(self.capital // bar.close)
                 if qty > 0:
                     self.buy(bar.instrument_id, qty)
 
@@ -100,18 +101,17 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     strat = RsiMeanReversion(**params)
     result = replay(strat, bars_list)
 
-    cash, position = CAPITAL, 0.0
+    cash, position = CAPITAL, Decimal(0)
     curve = [{"date": str(bars_list[0].ts), "value": cash, "cash": cash}]
     for fill in result.fills:
-        sign = 1.0 if fill.side.value == "buy" else -1.0
-        fq, fpx = float(fill.quantity), float(fill.price)
-        notional = sign * fq * fpx
-        cash -= notional
+        sign = Decimal(1) if fill.side.value == "buy" else Decimal(-1)
+        fq, fpx = Decimal(fill.quantity), Decimal(fill.price)
+        cash -= sign * fq * fpx
         position += sign * fq
         curve.append({"date": str(fill.ts), "value": cash + position * fpx, "cash": cash})
 
     if position > 0 and result.fills:
-        last_price = float(result.fills[-1].price)
+        last_price = Decimal(result.fills[-1].price)
         cash += position * last_price
         curve.append({"date": str(result.fills[-1].ts + 1), "value": cash, "cash": cash})
 
@@ -120,13 +120,14 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     metric_curve = [
         {
             "date": datetime.fromtimestamp(int(c["date"]) / 1e9, tz=UTC).date().isoformat(),
-            "value": c["value"],
-            "cash": c["cash"],
+            # float boundary: curve_metrics takes float series
+            "value": float(c["value"]),
+            "cash": float(c["cash"]),
         }
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, CAPITAL)
+    metrics = curve_metrics(metric_curve, float(CAPITAL))  # float boundary
 
     n_trades = sum(1 for f in result.fills if f.side.value == "sell")
 

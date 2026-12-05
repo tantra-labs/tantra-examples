@@ -47,7 +47,7 @@ from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
 
-CAPITAL = 100_000.0
+CAPITAL = Decimal("100000")
 
 
 class SmaTrendFollowing(Strategy):
@@ -63,7 +63,7 @@ class SmaTrendFollowing(Strategy):
         rsi_threshold: int = 50,
         atr_period: int = 14,
         atr_mult: float = 2.0,
-        capital: float = CAPITAL,
+        capital: Decimal = CAPITAL,
     ) -> None:
         super().__init__()
         self.capital = capital
@@ -74,8 +74,8 @@ class SmaTrendFollowing(Strategy):
         self.atr = Atr(atr_period)
         self.atr_mult = atr_mult
 
-        self.entry_price: float | None = None
-        self.trail_price: float | None = None
+        self.entry_price: Decimal | None = None
+        self.trail_price: Decimal | None = None
 
     def on_bar(self, bar, ctx: Any = None) -> None:
         fast_val = self.fast.update(bar.close)
@@ -90,7 +90,7 @@ class SmaTrendFollowing(Strategy):
 
         # Entry: fast SMA crosses above slow SMA AND RSI > threshold (trend confirmation)
         if position <= 0 and fast_val > slow_val and float(rsi_val) > self.rsi_threshold:
-            qty = int(self.capital // float(bar.close))
+            qty = int(self.capital // bar.close)
             if qty > 0:
                 self.buy(bar.instrument_id, qty)
                 self.entry_price = bar.close
@@ -119,19 +119,18 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     result = replay(strat, bars_list)
 
     # Build equity curve
-    cash, position = CAPITAL, 0.0
+    cash, position = CAPITAL, Decimal(0)
     curve = [{"date": str(bars_list[0].ts), "value": cash, "cash": cash}]
     for fill in result.fills:
-        sign = 1.0 if fill.side.value == "buy" else -1.0
-        fq, fpx = float(fill.quantity), float(fill.price)
-        notional = sign * fq * fpx
-        cash -= notional
+        sign = Decimal(1) if fill.side.value == "buy" else Decimal(-1)
+        fq, fpx = Decimal(fill.quantity), Decimal(fill.price)
+        cash -= sign * fq * fpx
         position += sign * fq
         curve.append({"date": str(fill.ts), "value": cash + position * fpx, "cash": cash})
 
     # Close open position
     if position > 0 and result.fills:
-        last_price = float(result.fills[-1].price)
+        last_price = Decimal(result.fills[-1].price)
         cash += position * last_price
         curve.append({"date": str(result.fills[-1].ts + 1), "value": cash, "cash": cash})
 
@@ -141,33 +140,35 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     metric_curve = [
         {
             "date": datetime.fromtimestamp(int(c["date"]) / 1e9, tz=UTC).date().isoformat(),
-            "value": c["value"],
-            "cash": c["cash"],
+            # float boundary: curve_metrics takes float series
+            "value": float(c["value"]),
+            "cash": float(c["cash"]),
         }
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, CAPITAL)
+    metrics = curve_metrics(metric_curve, float(CAPITAL))  # float boundary
 
     # Count trades
     n_trades = sum(1 for f in result.fills if f.side.value == "sell")
 
     # Profit factor
-    gross_profit = 0.0
-    gross_loss = 0.0
+    gross_profit = Decimal(0)
+    gross_loss = Decimal(0)
     entry_price = None
     for f in result.fills:
         if f.side.value == "buy":
-            entry_price = f.price
+            entry_price = Decimal(f.price)
         elif f.side.value == "sell" and entry_price is not None:
-            pnl = float(f.price - entry_price) * float(f.quantity)
+            pnl = (Decimal(f.price) - Decimal(entry_price)) * Decimal(f.quantity)
             if pnl > 0:
                 gross_profit += pnl
             else:
                 gross_loss += abs(pnl)
             entry_price = None
 
-    profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf")
+    # float boundary: objective API consumes float profit factor
+    profit_factor = float(gross_profit / gross_loss) if gross_loss > 0 else float("inf")
 
     return {
         **params,
