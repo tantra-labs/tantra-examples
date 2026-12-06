@@ -67,7 +67,10 @@ def run(seed: int = 7, cash: str = "1000000") -> dict[str, Any]:
         "fills": [serialize_fill(f) for f in session.fills()],
         "equity": str(session.equity()),
         "cash": str(session.cash()),
-        "positions": {str(k): str(v) for k, v in session.positions().items()},
+        # workaround for tantra-ffi/docs/gaps/0015-paper-session-negative-zero-position.md
+        "positions": {
+            str(k): str(Decimal(0) if v == 0 else v) for k, v in session.positions().items()
+        },
     }
 
 

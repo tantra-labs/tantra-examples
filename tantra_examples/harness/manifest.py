@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from pydantic import (
     BaseModel,
@@ -399,7 +399,8 @@ def sweep_space_from_manifest(
     from tantra.base import Strategy
 
     if isinstance(manifest, type) and issubclass(manifest, Strategy):
-        params = manifest.hyperparameters()
+        strategy_cls = cast("type[Strategy]", manifest)
+        params = strategy_cls.hyperparameters()
         return {k: p.discrete_values() for k, p in params.items()}
     if isinstance(manifest, Strategy):
         params = manifest.hyperparameters()
