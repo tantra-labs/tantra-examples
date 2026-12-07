@@ -48,7 +48,7 @@ _FORMAT_CHOICES: tuple[str, ...] = ("table", "json", "symbols", "plain")
 class SectorRotationStrategy(Strategy):
     """Long top-momentum sectors using SDK universe and classification surfaces."""
 
-    universe = Parameter(default="NIFTY50")
+    universe_name = Parameter(default="NIFTY50")
     top_sectors = Parameter(default=1)
     capital = Parameter(default=Decimal("100000"))
 

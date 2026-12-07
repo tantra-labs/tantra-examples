@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -20,20 +21,24 @@ _PATH = (
 
 
 class PartialFillStrategyProtocol(Protocol):
-    filled_quantity: float
-    remaining_quantity: float
+    filled_quantity: Decimal
+    remaining_quantity: Decimal
     active_order_id: str | None
-    active_order_qty: float
-    active_order_price: float | None
+    active_order_qty: Decimal
+    active_order_price: Decimal | None
     events_log: list[dict[str, object]]
 
     def on_fill(self, fill: Trade) -> None: ...
-    def modify_order(self, bar: Bar, new_price: float, new_qty: float) -> None: ...
+    def modify_order(
+        self, bar: Bar, new_price: Decimal | float, new_qty: Decimal | float
+    ) -> None: ...
 
 
 class PartialFillStrategyConstructor(Protocol):
     def __call__(
-        self, target_quantity: float = ..., modify_threshold: float = ...
+        self,
+        target_quantity: Decimal | float = ...,
+        modify_threshold: Decimal | float = ...,
     ) -> PartialFillStrategyProtocol: ...
 
 
@@ -43,8 +48,8 @@ class ExampleModule(Protocol):
     def run(
         self,
         bars: int = ...,
-        target_quantity: float = ...,
-        modify_threshold: float = ...,
+        target_quantity: Decimal | float = ...,
+        modify_threshold: Decimal | float = ...,
     ) -> dict[str, object]: ...
 
     def main(self, argv: list[str] | None = None) -> int: ...
@@ -61,12 +66,12 @@ def example() -> ExampleModule:
 
 
 def test_run_returns_expected_structure(example: ExampleModule) -> None:
-    result = example.run(bars=20, target_quantity=20.0)
+    result = example.run(bars=20, target_quantity=Decimal("20"))
     assert set(result.keys()) == {"strategy", "config", "result"}
     strat = cast(dict[str, object], result["strategy"])
     cfg = cast(dict[str, object], result["config"])
     assert strat["name"] == "partial_fill_handling"
-    assert cfg["target_quantity"] == 20.0
+    assert cfg["target_quantity"] == Decimal("20")
     res = cast(dict[str, object], result["result"])
     assert "order_events" in res
     assert "filled_quantity" in res
@@ -74,7 +79,7 @@ def test_run_returns_expected_structure(example: ExampleModule) -> None:
 
 
 def test_order_events_captured_in_run(example: ExampleModule) -> None:
-    result = example.run(bars=20, target_quantity=15.0)
+    result = example.run(bars=20, target_quantity=Decimal("15"))
     res = cast(dict[str, object], result["result"])
     events = cast(list[dict[str, object]], res["order_events"])
     assert len(events) >= 2
@@ -84,47 +89,55 @@ def test_order_events_captured_in_run(example: ExampleModule) -> None:
 
 
 def test_partial_fill_and_cumulative_accounting(example: ExampleModule) -> None:
-    strat: PartialFillStrategyProtocol = example.PartialFillStrategy(target_quantity=100.0)
+    strat: PartialFillStrategyProtocol = example.PartialFillStrategy(target_quantity=Decimal("100"))
     inst = InstrumentId("RELIANCE", "NSE")
 
     # First partial fill: 30 shares
-    fill1 = Trade(inst, OrderSide.BUY, 30.0, 2500.0, 1000, "ord-1")
+    fill1 = Trade(inst, OrderSide.BUY, Decimal("30"), Decimal("2500"), 1000, "ord-1")
     strat.on_fill(fill1)
-    assert strat.filled_quantity == 30.0
-    assert strat.remaining_quantity == 70.0
+    assert strat.filled_quantity == Decimal("30")
+    assert strat.remaining_quantity == Decimal("70")
     last_event = strat.events_log[-1]
     assert last_event["event_type"] == "PARTIAL_FILL"
 
     # Second partial fill: 40 shares
-    fill2 = Trade(inst, OrderSide.BUY, 40.0, 2505.0, 2000, "ord-1")
+    fill2 = Trade(inst, OrderSide.BUY, Decimal("40"), Decimal("2505"), 2000, "ord-1")
     strat.on_fill(fill2)
-    assert strat.filled_quantity == 70.0
-    assert strat.remaining_quantity == 30.0
+    assert strat.filled_quantity == Decimal("70")
+    assert strat.remaining_quantity == Decimal("30")
     last_event = strat.events_log[-1]
     assert last_event["event_type"] == "PARTIAL_FILL"
 
     # Final fill: 30 shares
-    fill3 = Trade(inst, OrderSide.BUY, 30.0, 2510.0, 3000, "ord-1")
+    fill3 = Trade(inst, OrderSide.BUY, Decimal("30"), Decimal("2510"), 3000, "ord-1")
     strat.on_fill(fill3)
-    assert strat.filled_quantity == 100.0
-    assert strat.remaining_quantity == 0.0
+    assert strat.filled_quantity == Decimal("100")
+    assert strat.remaining_quantity == Decimal("0")
     last_event = strat.events_log[-1]
     assert last_event["event_type"] == "FILLED"
 
 
 def test_order_modification_flow(example: ExampleModule) -> None:
-    strat: PartialFillStrategyProtocol = example.PartialFillStrategy(target_quantity=50.0)
-    dummy_bar = Bar(InstrumentId("RELIANCE", "NSE"), 1000, 2500.0, 2505.0, 2495.0, 2500.0, 1000.0)
+    strat: PartialFillStrategyProtocol = example.PartialFillStrategy(target_quantity=Decimal("50"))
+    dummy_bar = Bar(
+        InstrumentId("RELIANCE", "NSE"),
+        1000,
+        Decimal("2500"),
+        Decimal("2505"),
+        Decimal("2495"),
+        Decimal("2500"),
+        Decimal("1000"),
+    )
     strat.active_order_id = "initial-1"
-    strat.active_order_qty = 50.0
-    strat.active_order_price = 2490.0
+    strat.active_order_qty = Decimal("50")
+    strat.active_order_price = Decimal("2490")
 
-    strat.modify_order(dummy_bar, new_price=2502.0, new_qty=50.0)
+    strat.modify_order(dummy_bar, new_price=Decimal("2502"), new_qty=Decimal("50"))
 
     event_types: list[str] = [str(e.get("event_type", "")) for e in strat.events_log]
     assert "CANCELLED" in event_types
     assert "MODIFIED" in event_types
-    assert strat.active_order_price == 2502.0
+    assert strat.active_order_price == Decimal("2502")
 
 
 def test_main_happy_path_returns_zero(

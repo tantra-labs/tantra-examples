@@ -53,7 +53,7 @@ import argparse
 import datetime as dt
 import sys
 from decimal import Decimal
-from typing import Any
+from typing import Any, override
 
 from tantra.bar import Bar
 from tantra.context import LedgerContext
@@ -75,6 +75,10 @@ SYMBOL = "RELIANCE"
 IID = InstrumentId(SYMBOL, "NSE")
 
 
+def _d(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
 class LongShortCrossover(DeclarativeStrategy):
     """SMA(fast) crossing SMA(slow): long on a cross up, short on a cross down."""
 
@@ -84,17 +88,20 @@ class LongShortCrossover(DeclarativeStrategy):
         self,
         fast: int = 5,
         slow: int = 20,
-        quantity: float = 10.0,
-        stop_pct: float = 0.03,
-        target_pct: float = 0.06,
+        quantity: Decimal | float = Decimal("10"),
+        stop_pct: Decimal | float = Decimal("0.03"),
+        target_pct: Decimal | float = Decimal("0.06"),
     ) -> None:
         self.fast, self.slow = Sma(fast), Sma(slow)
-        self.quantity, self.stop_pct, self.target_pct = quantity, stop_pct, target_pct
+        self.quantity = _d(quantity)
+        self.stop_pct = _d(stop_pct)
+        self.target_pct = _d(target_pct)
         self.entries: list[dict[str, Any]] = []
-        self._prev_gap: float | None = None
+        self._prev_gap: Decimal | None = None
         self._cross = 0  # +1 fast crossed above slow on this bar, -1 below, 0 neither
 
-    def on_bar(self, bar: Bar) -> None:
+    @override
+    def on_bar(self, bar: Bar, ctx: Any = None) -> None:
         fast, slow = self.fast.update(bar.close), self.slow.update(bar.close)
         self._cross = 0
         if fast is not None and slow is not None:
@@ -104,28 +111,32 @@ class LongShortCrossover(DeclarativeStrategy):
             elif self._prev_gap is not None and self._prev_gap >= 0 > gap:
                 self._cross = -1
             self._prev_gap = gap
-        super().on_bar(bar)  # the facade evaluates the rules below
+        super().on_bar(bar, ctx)  # the facade evaluates the rules below
 
+    @override
     def should_long(self, bar: Bar) -> bool:
         return self._cross > 0
 
+    @override
     def should_short(self, bar: Bar) -> bool:
         return self._cross < 0
 
+    @override
     def go_long(self, bar: Bar) -> Entry:
         entry = Entry(
             self.quantity,
-            stop_loss=bar.close * (1 - Decimal(self.stop_pct)),
-            take_profit=bar.close * (1 + Decimal(self.target_pct)),
+            stop_loss=bar.close * (Decimal("1") - self.stop_pct),
+            take_profit=bar.close * (Decimal("1") + self.target_pct),
         )
         self._record("buy", bar, entry)
         return entry
 
+    @override
     def go_short(self, bar: Bar) -> Entry:
         entry = Entry(
             self.quantity,
-            stop_loss=bar.close * (1 + Decimal(self.stop_pct)),
-            take_profit=bar.close * (1 - Decimal(self.target_pct)),
+            stop_loss=bar.close * (Decimal("1") + self.stop_pct),
+            take_profit=bar.close * (Decimal("1") - self.target_pct),
         )
         self._record("sell", bar, entry)
         return entry
@@ -153,7 +164,7 @@ def _closes(bars: int) -> list[float]:
     return out
 
 
-def _triggered(intent: OrderIntent, b: Bar) -> float | None:
+def _triggered(intent: OrderIntent, b: Bar) -> Decimal | None:
     """Fill price if the bar's range reaches a resting stop / limit, else ``None``."""
     sell = intent.side is OrderSide.SELL
     if intent.order_type is OrderType.STOP_MARKET:
@@ -169,14 +180,16 @@ def _triggered(intent: OrderIntent, b: Bar) -> float | None:
     return level if hit else None
 
 
-def _simulate(strategy: DeclarativeStrategy, bars: list[Bar], cash: float) -> ReplayResult:
+def _simulate(
+    strategy: DeclarativeStrategy, bars: list[Bar], cash: Decimal | float
+) -> ReplayResult:
     """Market orders fill at the bar close; resting stops/limits when a later bar touches them."""
-    ledger = LedgerContext(cash=cash)
+    ledger = LedgerContext(cash=_d(cash))
     strategy.bind(ledger)
     result = ReplayResult()
     resting: list[OrderIntent] = []
 
-    def fill(intent: OrderIntent, price: float, ts: int) -> None:
+    def fill(intent: OrderIntent, price: Decimal, ts: int) -> None:
         trade = Trade(intent.instrument_id, intent.side, intent.quantity, price, ts)
         result.fills.append(trade)
         strategy.handle_fill(trade)
@@ -209,9 +222,9 @@ def run(
     bars: int = 120,
     fast: int = 5,
     slow: int = 20,
-    quantity: float = 10.0,
-    stop_pct: float = 0.03,
-    target_pct: float = 0.06,
+    quantity: Decimal | float = Decimal("10"),
+    stop_pct: Decimal | float = Decimal("0.03"),
+    target_pct: Decimal | float = Decimal("0.06"),
 ) -> dict[str, Any]:
     """Run the strategy on synthetic bars and return a JSON-serializable report."""
     days = weekdays_func(dt.date(2026, 1, 1), bars)
@@ -220,8 +233,11 @@ def run(
         bar(SYMBOL, d, closes[i - 1] if i else closes[0], close=closes[i])
         for i, d in enumerate(days)
     ]
-    strat = LongShortCrossover(fast, slow, quantity, stop_pct, target_pct)
-    result = _simulate(strat, series, cash=1_000_000.0)
+    quantity_d = _d(quantity)
+    stop_pct_d = _d(stop_pct)
+    target_pct_d = _d(target_pct)
+    strat = LongShortCrossover(fast, slow, quantity_d, stop_pct_d, target_pct_d)
+    result = _simulate(strat, series, cash=Decimal("1000000"))
 
     return {
         "strategy": {
@@ -230,18 +246,18 @@ def run(
             "params": {
                 "fast": fast,
                 "slow": slow,
-                "quantity": quantity,
-                "stop_pct": stop_pct,
-                "target_pct": target_pct,
+                "quantity": str(quantity_d),
+                "stop_pct": str(stop_pct_d),
+                "target_pct": str(target_pct_d),
             },
         },
         "config": {
             "bars": bars,
             "fast": fast,
             "slow": slow,
-            "quantity": quantity,
-            "stop_pct": stop_pct,
-            "target_pct": target_pct,
+            "quantity": str(quantity_d),
+            "stop_pct": str(stop_pct_d),
+            "target_pct": str(target_pct_d),
             "symbol": SYMBOL,
         },
         "entries": jsonable(strat.entries),
@@ -253,9 +269,13 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--bars", type=int, default=120, help="number of synthetic bars")
     parser.add_argument("--fast", type=int, default=5, help="fast SMA period")
     parser.add_argument("--slow", type=int, default=20, help="slow SMA period")
-    parser.add_argument("--quantity", type=float, default=10.0, help="shares per entry")
-    parser.add_argument("--stop-pct", type=float, default=0.03, help="stop distance (fraction)")
-    parser.add_argument("--target-pct", type=float, default=0.06, help="target distance (fraction)")
+    parser.add_argument("--quantity", type=Decimal, default=Decimal("10"), help="shares per entry")
+    parser.add_argument(
+        "--stop-pct", type=Decimal, default=Decimal("0.03"), help="stop distance (fraction)"
+    )
+    parser.add_argument(
+        "--target-pct", type=Decimal, default=Decimal("0.06"), help="target distance (fraction)"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

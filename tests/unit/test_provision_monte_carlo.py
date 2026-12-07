@@ -29,7 +29,7 @@ def _request(data_root: Path, *, seed: int | None, force: bool = False) -> Provi
         dataset=Dataset.NSE_1D_CATALOG,
         mode=Mode.MONTE_CARLO,
         seed=seed,
-        data_root=data_root,
+        data_root=str(data_root),
         force=force,
     )
 
@@ -132,7 +132,7 @@ def test_unsupported_dataset_raises(data_root: Path) -> None:
         dataset=Dataset.FUNDAMENTALS,
         mode=Mode.MONTE_CARLO,
         seed=1,
-        data_root=data_root,
+        data_root=str(data_root),
     )
     with pytest.raises(NotImplementedError, match="not wired yet"):
         provision_monte_carlo(request)

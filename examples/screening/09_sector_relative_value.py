@@ -69,7 +69,7 @@ def _parse_asof(raw: dt.date | str | None, db_path: Path) -> dt.date:
             return row[0] if isinstance(row[0], dt.date) else dt.date.fromisoformat(str(row[0]))
     finally:
         con.close()
-    return dt.date.today()
+    return dt.datetime.now(dt.UTC).date()
 
 
 def run(

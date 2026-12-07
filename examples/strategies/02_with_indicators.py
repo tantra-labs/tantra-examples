@@ -38,7 +38,7 @@ from __future__ import annotations
 import argparse
 import sys
 from decimal import Decimal as D
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Protocol, override
 
 from tantra.bar import Bar
 from tantra.base import Strategy
@@ -51,14 +51,18 @@ from tantra_examples.synthetic import oscillating_bars
 __all__ = ["main", "run"]
 
 
+class _MaIndicator(Protocol):
+    def update(self, value: D, /) -> D | None: ...
+
+
 class CompositeSmaRsi(Strategy):
     """SMA/EMA crossover with RSI filter and ATR trailing stop."""
 
     name: ClassVar[str] = "composite_sma_rsi"
     warmup_bars: ClassVar[int] = 30
     use_ema: bool
-    fast_ma: Sma | Ema
-    slow_ma: Sma | Ema
+    fast_ma: _MaIndicator
+    slow_ma: _MaIndicator
     rsi: Rsi
     atr: Atr
     risk_pct: float

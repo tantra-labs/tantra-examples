@@ -94,7 +94,7 @@ def test_sortino_hand_computed() -> None:
     assert sortino_ratio(curve2) == 0
     curve3 = _curve([Decimal(x) for x in ("100", "120", "108", "97.2", "116.64")])
     r3 = [Decimal("0.2"), Decimal("-0.1"), Decimal("-0.1"), Decimal("0.2")]
-    expected = (sum(r3) / 4) / (Decimal("0.02") / 1).sqrt() * Decimal(252).sqrt()
+    expected = (sum(r3, Decimal("0")) / 4) / (Decimal("0.02") / 1).sqrt() * Decimal(252).sqrt()
     # downside = [-0.1, -0.1]; sample var = (0.01+0.01)/1 = 0.02
     got = sortino_ratio(curve3)
     assert isinstance(got, Decimal)

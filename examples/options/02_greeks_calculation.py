@@ -31,6 +31,7 @@ Pitfalls::
 from __future__ import annotations
 
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.options import OptionKind, bs_greeks
@@ -40,24 +41,32 @@ from tantra_examples.cli import add_out_arg, emit_json, make_parser
 __all__ = ["main", "run"]
 
 
+def _d(val: Decimal | float | int | str) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
 def run(
-    spot: float = 24000.0,
-    strike: float = 24000.0,
+    spot: Decimal | float = Decimal("24000"),
+    strike: Decimal | float = Decimal("24000"),
     days_to_expiry: int = 7,
-    iv: float = 0.15,
-    r: float = 0.07,
+    iv: Decimal | float = Decimal("0.15"),
+    r: Decimal | float = Decimal("0.07"),
     kind: str = "CALL",
 ) -> dict[str, Any]:
     kind_enum = OptionKind.CALL if kind.upper() == "CALL" else OptionKind.PUT
-    tau = days_to_expiry / 365.0
+    spot_d = _d(spot)
+    strike_d = _d(strike)
+    tau_d = Decimal(days_to_expiry) / Decimal(365)
+    iv_d = _d(iv)
+    r_d = _d(r)
 
-    greeks = bs_greeks(kind_enum, spot, strike, tau, iv, r)
+    greeks = bs_greeks(kind_enum, spot_d, strike_d, tau_d, iv_d, r_d)
 
     # Surface across strikes
-    strikes = [strike + i * 50 for i in range(-5, 6)]
+    strikes = [strike_d + Decimal(i * 50) for i in range(-5, 6)]
     surface = []
     for s in strikes:
-        g = bs_greeks(kind_enum, spot, s, tau, iv, r)
+        g = bs_greeks(kind_enum, spot_d, s, tau_d, iv_d, r_d)
         surface.append(
             {
                 "strike": s,
@@ -71,11 +80,11 @@ def run(
 
     return {
         "config": {
-            "spot": spot,
-            "strike": strike,
+            "spot": spot_d,
+            "strike": strike_d,
             "days_to_expiry": days_to_expiry,
-            "iv": iv,
-            "rate": r,
+            "iv": iv_d,
+            "rate": r_d,
             "kind": kind,
         },
         "atm_greeks": {
@@ -91,11 +100,11 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
-    parser.add_argument("--spot", type=float, default=24000.0)
-    parser.add_argument("--strike", type=float, default=24000.0)
+    parser.add_argument("--spot", type=Decimal, default=Decimal("24000"))
+    parser.add_argument("--strike", type=Decimal, default=Decimal("24000"))
     parser.add_argument("--days-to-expiry", type=int, default=7)
-    parser.add_argument("--iv", type=float, default=0.15)
-    parser.add_argument("--rate", type=float, default=0.07)
+    parser.add_argument("--iv", type=Decimal, default=Decimal("0.15"))
+    parser.add_argument("--rate", type=Decimal, default=Decimal("0.07"))
     parser.add_argument("--kind", type=str, choices=["CALL", "PUT"], default="CALL")
     add_out_arg(parser)
     args = parser.parse_args(argv)

@@ -38,6 +38,7 @@ from typing import Any
 
 from tantra.base import Strategy
 from tantra.indicators import Sma
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
@@ -76,7 +77,11 @@ def _backtest(bars_list: list, fast: int, slow: int, min_trades: int = 3) -> dic
     strat = SmaSweep(fast=fast, slow=slow)
     result = replay(strat, bars_list)
 
-    round_trips = sum(1 for f in result.fills if f.side.value == "sell")
+    round_trips = sum(
+        1
+        for f in result.fills
+        if (f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()) == "sell"
+    )
     if round_trips < min_trades:
         # Too few trades for a Sharpe or drawdown to mean anything: report, do not rank
         return {
@@ -97,7 +102,8 @@ def _backtest(bars_list: list, fast: int, slow: int, min_trades: int = 3) -> dic
     for fill in result.fills:
         fq, fpx = float(fill.quantity), float(fill.price)
         notional = fq * fpx
-        if fill.side.value == "buy":
+        side_str = fill.side.value if isinstance(fill.side, OrderSide) else fill.side.code.lower()
+        if side_str == "buy":
             cash -= notional
             position += fq
         else:

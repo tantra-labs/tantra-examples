@@ -9,11 +9,13 @@ when it is not available.
 from __future__ import annotations
 
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from tantra.context import LedgerContext
+from tantra.order import OrderSide
 
 from tantra_examples.harness.config import StrategyConfig
 from tantra_examples.harness.loader import CatalogError, find_catalog
@@ -21,7 +23,7 @@ from tantra_examples.harness.loader import CatalogError, find_catalog
 EXAMPLE = (
     Path(__file__).resolve().parents[2] / "examples" / "strategies" / "06_equal_weight_rebalance.py"
 )
-CAPITAL = 1_000_000.0
+CAPITAL = Decimal("1000000")
 SESSIONS = 50  # initial rebalance + 3 more at the default 15-day cadence
 
 
@@ -56,7 +58,15 @@ def _replay(example: ModuleType, strategy) -> tuple[dict, list]:
     probe = example.build_strategy()
     symbols = sorted(i.symbol for i in probe.universe())
     result = example._replay_at_last_close(strategy, example._synthetic_bars(symbols, SESSIONS))
-    fills = sorted((f.ts, f.instrument_id.symbol, f.side.value, f.quantity) for f in result.fills)
+    fills = sorted(
+        (
+            f.ts,
+            f.instrument_id.symbol,
+            f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower(),
+            f.quantity,
+        )
+        for f in result.fills
+    )
     return strategy.ctx.positions(), fills
 
 

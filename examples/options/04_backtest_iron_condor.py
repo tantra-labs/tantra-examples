@@ -58,7 +58,7 @@ def run(
     call_short_strike: Decimal | float = Decimal("24500"),
     call_long_strike: Decimal | float = Decimal("24700"),
     days_to_expiry: int = 7,
-    iv: float = 0.15,
+    iv: Decimal | float = Decimal("0.15"),
     lot_size: int = 50,
 ) -> dict[str, Any]:
     expiry = expiry or dt.date(2024, 12, 26)
@@ -67,14 +67,15 @@ def run(
     pl_d = _d(put_long_strike)
     cs_d = _d(call_short_strike)
     cl_d = _d(call_long_strike)
-    tau = days_to_expiry / 365.0
-    r = 0.07
+    tau_d = Decimal(days_to_expiry) / Decimal(365)
+    iv_d = _d(iv)
+    r_d = Decimal("0.07")
 
     # Premiums for each leg (all short positions; bs_price returns exact Decimal).
-    put_short = bs_price(OptionKind.PUT, float(spot_d), float(ps_d), tau, iv, r)
-    put_long = bs_price(OptionKind.PUT, float(spot_d), float(pl_d), tau, iv, r)
-    call_short = bs_price(OptionKind.CALL, float(spot_d), float(cs_d), tau, iv, r)
-    call_long = bs_price(OptionKind.CALL, float(spot_d), float(cl_d), tau, iv, r)
+    put_short = bs_price(OptionKind.PUT, spot_d, ps_d, tau_d, iv_d, r_d)
+    put_long = bs_price(OptionKind.PUT, spot_d, pl_d, tau_d, iv_d, r_d)
+    call_short = bs_price(OptionKind.CALL, spot_d, cs_d, tau_d, iv_d, r_d)
+    call_long = bs_price(OptionKind.CALL, spot_d, cl_d, tau_d, iv_d, r_d)
 
     # Net credit = premium received - premium paid
     net_credit = (put_short - put_long) + (call_short - call_long)
@@ -132,7 +133,7 @@ def run(
             "call_short_strike": cs_d,
             "call_long_strike": cl_d,
             "days_to_expiry": days_to_expiry,
-            "iv": iv,
+            "iv": iv_d,
             "lot_size": lot_size,
         },
         "legs": {
@@ -163,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--call-short", type=Decimal, default=Decimal("24500"))
     parser.add_argument("--call-long", type=Decimal, default=Decimal("24700"))
     parser.add_argument("--days-to-expiry", type=int, default=7)
-    parser.add_argument("--iv", type=float, default=0.15)
+    parser.add_argument("--iv", type=Decimal, default=Decimal("0.15"))
     parser.add_argument("--lot-size", type=int, default=50)
     add_out_arg(parser)
     args = parser.parse_args(argv)

@@ -72,6 +72,10 @@ SESSION_CLOSE_MINUTE = 15 * 60 + 30  # 15:30 IST exchange close
 SESSION_MINUTES = SESSION_CLOSE_MINUTE - SESSION_OPEN_MINUTE
 
 
+def _d(val: D | float | int) -> D:
+    return val if isinstance(val, D) else D(str(val))
+
+
 def _hhmm_to_minute(hhmm: str) -> int:
     """Convert an ``"HH:MM"`` IST string to minutes after midnight."""
     hour, minute = hhmm.split(":")
@@ -95,30 +99,33 @@ def _simulate_intraday_path(
 
 def run(
     underlying: str = "NIFTY",
-    spot_at_entry: float = 22000.0,
-    strike: float | None = None,
-    iv: float = 0.15,
+    spot_at_entry: D | float = D("22000"),
+    strike: D | float | None = None,
+    iv: D | float = D("0.15"),
     lot_size: int = 50,
     steps: int = 72,  # 5-min bars from 09:20 to 15:20
-    stop_pct: float = 0.25,  # per-leg stop loss vs entry premium
+    stop_pct: D | float = D("0.25"),  # per-leg stop loss vs entry premium
     dte: int = 0,  # days to expiry at entry (0DTE intraday default)
     seed: int = 42,
 ) -> dict[str, Any]:
     """Sell ATM straddle at entry; per-leg 25% stop; square off at 15:20 IST."""
     expiry_tag = f"{dte}DTE"
-    strike = strike or round(spot_at_entry / 50) * 50  # NIFTY strike step
+    spot_entry_d = _d(spot_at_entry)
+    strike_d = _d(strike) if strike is not None else D(round(float(spot_entry_d) / 50) * 50)
+    iv_d = _d(iv)
+    stop_pct_d = _d(stop_pct)
     # Tau (years) decays through the session; on an expiry day most of a day
     # remains at 09:20. Floored at a tiny epsilon so bs_price never divides by
     # zero near the close.
     session_minutes = SESSION_MINUTES
     entry_minute_of_session = _hhmm_to_minute(ENTRY_TIME) - SESSION_OPEN_MINUTE
-    tau_entry = dte / 365.0 + (session_minutes - entry_minute_of_session) / (
-        session_minutes * 365.0
+    tau_entry_d = D(dte) / D(365) + D(session_minutes - entry_minute_of_session) / D(
+        session_minutes * 365
     )
-    r = 0.07
+    r_d = D("0.07")
 
-    call_prem_entry = bs_price(OptionKind.CALL, spot_at_entry, strike, tau_entry, iv, r)
-    put_prem_entry = bs_price(OptionKind.PUT, spot_at_entry, strike, tau_entry, iv, r)
+    call_prem_entry = bs_price(OptionKind.CALL, spot_entry_d, strike_d, tau_entry_d, iv_d, r_d)
+    put_prem_entry = bs_price(OptionKind.PUT, spot_entry_d, strike_d, tau_entry_d, iv_d, r_d)
     total_credit = call_prem_entry + put_prem_entry
 
     # Sell-side premium STT (sunk at entry, both legs)
@@ -126,32 +133,31 @@ def run(
     stt_put = option_sell_stt(put_prem_entry, lot_size)
     stt_total = stt_call + stt_put
     # Per-leg stop loss as an exact Decimal multiplier on the entry premium.
-    stop_mult = D(1) + D(str(stop_pct))
+    stop_mult = D(1) + stop_pct_d
 
-    path = _simulate_intraday_path(spot_at_entry, iv, steps, seed)
+    path = _simulate_intraday_path(float(spot_entry_d), float(iv_d), steps, seed)
 
     call_active = True
     put_active = True
-    call_exit_price = None
-    put_exit_price = None
-    call_exit_step = None
-    put_exit_step = None
-    stop_events = []
+    call_exit_price: D | None = None
+    put_exit_price: D | None = None
+    call_exit_step: int | None = None
+    put_exit_step: int | None = None
+    stop_events: list[dict[str, Any]] = []
 
     for i, spot in enumerate(path):
+        spot_d = D(str(spot))
         step_minute = entry_minute_of_session + i * (
             (session_minutes - entry_minute_of_session) / (steps - 1)
         )
         step_abs_minute = SESSION_OPEN_MINUTE + step_minute
         step_minute_int = int(step_abs_minute)
         step_hhmm = f"{step_minute_int // 60:02d}:{step_minute_int % 60:02d}"
-        tau = max(
-            1e-6,
-            dte / 365.0 + (session_minutes - step_minute) / (session_minutes * 365.0),
-        )
+        tau_val = dte / 365.0 + (session_minutes - step_minute) / (session_minutes * 365.0)
+        tau_d = max(D("1e-6"), D(str(tau_val)))
 
         if call_active:
-            call_prem = bs_price(OptionKind.CALL, spot, strike, tau, iv, r)
+            call_prem = bs_price(OptionKind.CALL, spot_d, strike_d, tau_d, iv_d, r_d)
             if call_prem >= call_prem_entry * stop_mult:
                 call_active = False
                 call_exit_price = call_prem
@@ -161,14 +167,14 @@ def run(
                         "leg": "CALL",
                         "step": i,
                         "time": step_hhmm,
-                        "spot": spot,
+                        "spot": spot_d,
                         "exit_premium": call_prem,
-                        "stop_pct": stop_pct,
+                        "stop_pct": stop_pct_d,
                     }
                 )
 
         if put_active:
-            put_prem = bs_price(OptionKind.PUT, spot, strike, tau, iv, r)
+            put_prem = bs_price(OptionKind.PUT, spot_d, strike_d, tau_d, iv_d, r_d)
             if put_prem >= put_prem_entry * stop_mult:
                 put_active = False
                 put_exit_price = put_prem
@@ -178,9 +184,9 @@ def run(
                         "leg": "PUT",
                         "step": i,
                         "time": step_hhmm,
-                        "spot": spot,
+                        "spot": spot_d,
                         "exit_premium": put_prem,
-                        "stop_pct": stop_pct,
+                        "stop_pct": stop_pct_d,
                     }
                 )
 
@@ -188,46 +194,46 @@ def run(
         squareoff_minute_of_session = _hhmm_to_minute(SQUARE_OFF_TIME) - SESSION_OPEN_MINUTE
         if (call_active or put_active) and step_minute >= squareoff_minute_of_session:
             if call_active:
-                call_exit_price = bs_price(OptionKind.CALL, spot, strike, tau, iv, r)
+                call_exit_price = bs_price(OptionKind.CALL, spot_d, strike_d, tau_d, iv_d, r_d)
                 call_exit_step = i
                 call_active = False
             if put_active:
-                put_exit_price = bs_price(OptionKind.PUT, spot, strike, tau, iv, r)
+                put_exit_price = bs_price(OptionKind.PUT, spot_d, strike_d, tau_d, iv_d, r_d)
                 put_exit_step = i
                 put_active = False
             break
 
     # Final P&L: short legs keep (entry - exit) premium; legs never closed use
     # the last path premium (worst-case marking at the close of the model).
-    last_spot = path[-1]
-    tau_last = max(1e-6, dte / 365.0)
-    call_prem_last = bs_price(OptionKind.CALL, last_spot, strike, tau_last, iv, r)
-    put_prem_last = bs_price(OptionKind.PUT, last_spot, strike, tau_last, iv, r)
+    last_spot_d = D(str(path[-1]))
+    tau_last_d = max(D("1e-6"), D(dte) / D(365))
+    call_prem_last = bs_price(OptionKind.CALL, last_spot_d, strike_d, tau_last_d, iv_d, r_d)
+    put_prem_last = bs_price(OptionKind.PUT, last_spot_d, strike_d, tau_last_d, iv_d, r_d)
 
-    call_exit_price = call_prem_entry if call_exit_price is None else call_exit_price
-    put_exit_price = put_prem_entry if put_exit_price is None else put_exit_price
+    call_exit_resolved = call_prem_entry if call_exit_price is None else call_exit_price
+    put_exit_resolved = put_prem_entry if put_exit_price is None else put_exit_price
     # If a leg stayed open to the end of the path, mark at the last premium.
-    call_final_prem = call_prem_last if call_exit_step is None else call_exit_price
-    put_final_prem = put_prem_last if put_exit_step is None else put_exit_price
+    call_final_prem = call_prem_last if call_exit_step is None else call_exit_resolved
+    put_final_prem = put_prem_last if put_exit_step is None else put_exit_resolved
 
     call_pnl = (call_prem_entry - call_final_prem) * lot_size
     put_pnl = (put_prem_entry - put_final_prem) * lot_size
     gross_pnl = call_pnl + put_pnl
     net_pnl = gross_pnl - stt_total
 
-    breakeven_lower = strike - total_credit
-    breakeven_upper = strike + total_credit
+    breakeven_lower = strike_d - total_credit
+    breakeven_upper = strike_d + total_credit
 
     return {
         "config": {
             "underlying": underlying,
             "expiry_tag": expiry_tag,
-            "strike": strike,
-            "spot_at_entry": spot_at_entry,
-            "iv": iv,
+            "strike": strike_d,
+            "spot_at_entry": spot_entry_d,
+            "iv": iv_d,
             "lot_size": lot_size,
             "steps": steps,
-            "stop_pct": stop_pct,
+            "stop_pct": stop_pct_d,
             "dte": dte,
             "clearing_corporation": ICCL_CLEARING_CORPORATION,
             "settlement_days": SETTLEMENT_CYCLE_DAYS,
@@ -270,8 +276,10 @@ def run(
             "net_pnl": net_pnl,
             "return_on_credit_pct": (net_pnl / (total_credit * lot_size) * 100)
             if total_credit > 0
-            else 0.0,
-            "max_adverse_spot_move_pct": ((max(path) - min(path)) / spot_at_entry * 100.0),
+            else D(0),
+            "max_adverse_spot_move_pct": (
+                (D(str(max(path))) - D(str(min(path)))) / spot_entry_d * D(100)
+            ),
         },
     }
 
@@ -279,12 +287,12 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--underlying", type=str, default="NIFTY")
-    parser.add_argument("--spot", type=float, default=22000.0)
-    parser.add_argument("--strike", type=float, default=None)
-    parser.add_argument("--iv", type=float, default=0.15)
+    parser.add_argument("--spot", type=D, default=D("22000"))
+    parser.add_argument("--strike", type=D, default=None)
+    parser.add_argument("--iv", type=D, default=D("0.15"))
     parser.add_argument("--lot-size", type=int, default=50)
     parser.add_argument("--steps", type=int, default=72)
-    parser.add_argument("--stop-pct", type=float, default=0.25)
+    parser.add_argument("--stop-pct", type=D, default=D("0.25"))
     parser.add_argument("--dte", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)

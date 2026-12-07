@@ -796,8 +796,10 @@ def print_summary(out: dict[str, Any], result: dict[str, Any]) -> None:
             ("Period", f"{cfg['start_date']} -> {cfg['end_date']}"),
             (
                 "Rebalance",
-                f"every {cfg['rebalance_days']} session(s), top {cfg['top_decile']:.0%}, "
-                + f"{result['n_rebalances']} rebalance(s), {len(result['trades'])} trade(s)",
+                (
+                    f"every {cfg['rebalance_days']} session(s), top {cfg['top_decile']:.0%}, "
+                    f"{result['n_rebalances']} rebalance(s), {len(result['trades'])} trade(s)"
+                ),
             ),
         ],
         title="Alpha-30 cross-sectional factor model",

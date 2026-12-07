@@ -43,8 +43,9 @@ def _ts(day: dt.date) -> int:
     return int(dt.datetime(day.year, day.month, day.day, 10, tzinfo=dt.UTC).timestamp()) * (10**9)
 
 
-def _bar(sym: str, day: dt.date, close: float = 100.0) -> Bar:
-    return Bar(InstrumentId(sym, "NSE"), _ts(day), close, close, close, close, 1000.0)
+def _bar(sym: str, day: dt.date, close: Decimal | float = Decimal("100")) -> Bar:
+    c = close if isinstance(close, Decimal) else Decimal(str(close))
+    return Bar(InstrumentId(sym, "NSE"), _ts(day), c, c, c, c, Decimal("1000"))
 
 
 @pytest.fixture
@@ -67,9 +68,10 @@ def tiny_history():
     core._HISTORY_REGISTRY.pop(name, None)
 
 
-def _strategy(ex, name, cash=1_000_000.0, **kw):
+def _strategy(ex, name, cash: Decimal | float = Decimal("1000000"), **kw):
     s = ex.UniverseEqualWeightRebalance(universe=name, rebalance_days=1, **kw)
-    ledger = LedgerContext(cash=cash)
+    cash_d = cash if isinstance(cash, Decimal) else Decimal(str(cash))
+    ledger = LedgerContext(cash=cash_d)
     s.bind(ledger)
     return s, ledger
 
@@ -103,7 +105,7 @@ def test_rebalance_exits_leaver_and_enters_joiner(ex, tiny_history):
         s.on_bar(_bar(sym, d1))
     ledger.drain_intents()
     ledger._pending.clear()  # the initial buys count as filled
-    ledger._positions[InstrumentId("BBB", "NSE")] = 50.0
+    ledger._positions[InstrumentId("BBB", "NSE")] = Decimal("50")
     for sym in ("AAA", "BBB", "CCC"):
         s.on_bar(_bar(sym, d2))
     intents = ledger.drain_intents()

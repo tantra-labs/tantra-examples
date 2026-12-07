@@ -32,7 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import Any, ClassVar, override
 
 from tantra.bar import Bar
@@ -45,6 +45,10 @@ from tantra_examples.cli import run_example
 from tantra_examples.replay_report import replay_report
 
 __all__ = ["BracketOrderMis", "intraday_mis_bars", "main", "run"]
+
+
+def _d(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
 
 
 def intraday_mis_bars(
@@ -92,9 +96,9 @@ def intraday_mis_bars(
             ts_ns = int(ist_dt.timestamp()) * 1_000_000_000
 
             if price_path and bar_idx < len(price_path):
-                px = price_path[bar_idx]
+                px = _d(price_path[bar_idx])
             else:
-                px = base_price + bar_idx * 0.5
+                px = _d(base_price) + Decimal(bar_idx) * Decimal("0.5")
 
             bar_idx += 1
             bars.append(
@@ -102,10 +106,10 @@ def intraday_mis_bars(
                     InstrumentId(symbol, "NSE"),
                     ts_ns,
                     px,
-                    px + 1.0,
-                    px - 1.0,
+                    px + Decimal("1"),
+                    px - Decimal("1"),
                     px,
-                    1000.0,
+                    Decimal("1000"),
                 )
             )
         current_day += dt.timedelta(days=1)
@@ -117,34 +121,34 @@ class BracketOrderMis(Strategy):
     """Intraday MIS strategy with bracket take-profit / stop-loss and 15:20 IST square-off."""
 
     name: ClassVar[str] = "bracket_order_mis"
-    quantity: float
-    stop_loss_pct: float
-    take_profit_pct: float
-    margin_multiplier: float
-    capital: float
-    _cash: float
-    _entry_price: float | None
-    _take_profit_price: float | None
-    _stop_loss_price: float | None
+    quantity: Decimal
+    stop_loss_pct: Decimal
+    take_profit_pct: Decimal
+    margin_multiplier: Decimal
+    capital: Decimal
+    _cash: Decimal
+    _entry_price: Decimal | None
+    _take_profit_price: Decimal | None
+    _stop_loss_price: Decimal | None
     _current_date: dt.date | None
     _entered_today: bool
     _exit_reason: str | None
 
     def __init__(
         self,
-        quantity: float = 10.0,
-        stop_loss_pct: float = 0.02,
-        take_profit_pct: float = 0.04,
-        margin_multiplier: float = 5.0,
-        capital: float = 100_000.0,
+        quantity: Decimal | float = Decimal("10"),
+        stop_loss_pct: Decimal | float = Decimal("0.02"),
+        take_profit_pct: Decimal | float = Decimal("0.04"),
+        margin_multiplier: Decimal | float = Decimal("5"),
+        capital: Decimal | float = Decimal("100000"),
     ) -> None:
         super().__init__()
-        self.quantity = quantity
-        self.stop_loss_pct = stop_loss_pct
-        self.take_profit_pct = take_profit_pct
-        self.margin_multiplier = margin_multiplier
-        self.capital = capital
-        self._cash = capital
+        self.quantity = _d(quantity)
+        self.stop_loss_pct = _d(stop_loss_pct)
+        self.take_profit_pct = _d(take_profit_pct)
+        self.margin_multiplier = _d(margin_multiplier)
+        self.capital = _d(capital)
+        self._cash = self.capital
 
         self._entry_price = None
         self._take_profit_price = None
@@ -155,12 +159,12 @@ class BracketOrderMis(Strategy):
 
     @override
     def on_fill(self, fill: Trade) -> None:
-        sign = -1.0 if fill.side is OrderSide.BUY else 1.0
-        self._cash += sign * float(fill.quantity) * float(fill.price)
+        sign = Decimal("-1") if fill.side is OrderSide.BUY else Decimal("1")
+        self._cash += sign * fill.quantity * fill.price
         if fill.side is OrderSide.BUY:
             self._entry_price = fill.price
-            self._take_profit_price = fill.price * Decimal(1.0 + self.take_profit_pct)
-            self._stop_loss_price = fill.price * Decimal(1.0 - self.stop_loss_pct)
+            self._take_profit_price = fill.price * (Decimal("1") + self.take_profit_pct)
+            self._stop_loss_price = fill.price * (Decimal("1") - self.stop_loss_pct)
         else:
             self._entry_price = None
             self._take_profit_price = None
@@ -202,11 +206,15 @@ class BracketOrderMis(Strategy):
         elif pos == 0 and not self._entered_today and ist_time < dt.time(15, 0):
             # Enter trade during active morning session before 15:00 IST.
             # MIS margin calculation: buying power = cash * margin_multiplier
-            buying_power = max(0.0, self._cash) * self.margin_multiplier
-            max_allowed_qty = int(buying_power / float(bar.close)) if bar.close > 0 else 0
+            buying_power = max(Decimal("0"), self._cash) * self.margin_multiplier
+            max_allowed_qty = (
+                int((buying_power / bar.close).to_integral_value(rounding=ROUND_DOWN))
+                if bar.close > 0
+                else 0
+            )
             qty = min(int(self.quantity), max_allowed_qty)
             if qty > 0:
-                self.buy(bar.instrument_id, float(qty))
+                self.buy(bar.instrument_id, Decimal(qty))
                 self._entered_today = True
 
     @property

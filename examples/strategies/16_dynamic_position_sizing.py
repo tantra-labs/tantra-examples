@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from decimal import ROUND_DOWN, Decimal
 from typing import Any, ClassVar, cast, override
 
 from tantra.bar import Bar
@@ -47,6 +48,10 @@ from tantra_examples.synthetic import get_bars_with_source, oscillating_bars
 __all__ = ["DynamicPositionSizing", "compare_sizing_modes", "main", "run"]
 
 
+def _d(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
 class DynamicPositionSizing(Strategy):
     """Trend crossover with configurable dynamic position sizing models."""
 
@@ -55,12 +60,12 @@ class DynamicPositionSizing(Strategy):
     mode: str
     fast: int
     slow: int
-    fixed_quantity: float
-    risk_pct: float
+    fixed_quantity: Decimal
+    risk_pct: Decimal
     atr_period: int
-    atr_stop_mult: float
-    capital: float
-    _cash: float
+    atr_stop_mult: Decimal
+    capital: Decimal
+    _cash: Decimal
     fast_sma: Sma
     slow_sma: Sma
     atr: Atr
@@ -71,22 +76,22 @@ class DynamicPositionSizing(Strategy):
         mode: str = "fixed_fractional",  # "fixed_lot", "fixed_fractional", "volatility_targeted"
         fast: int = 10,
         slow: int = 30,
-        fixed_quantity: float = 10.0,
-        risk_pct: float = 0.01,
+        fixed_quantity: Decimal | float = Decimal("10"),
+        risk_pct: Decimal | float = Decimal("0.01"),
         atr_period: int = 14,
-        atr_stop_mult: float = 2.0,
-        capital: float = 100_000.0,
+        atr_stop_mult: Decimal | float = Decimal("2"),
+        capital: Decimal | float = Decimal("100000"),
     ) -> None:
         super().__init__()
         self.mode = mode
         self.fast = fast
         self.slow = slow
-        self.fixed_quantity = fixed_quantity
-        self.risk_pct = risk_pct
+        self.fixed_quantity = _d(fixed_quantity)
+        self.risk_pct = _d(risk_pct)
         self.atr_period = atr_period
-        self.atr_stop_mult = atr_stop_mult
-        self.capital = capital
-        self._cash = capital
+        self.atr_stop_mult = _d(atr_stop_mult)
+        self.capital = _d(capital)
+        self._cash = self.capital
 
         self.fast_sma = Sma(fast)
         self.slow_sma = Sma(slow)
@@ -95,8 +100,8 @@ class DynamicPositionSizing(Strategy):
 
     @override
     def on_fill(self, fill: Trade) -> None:
-        sign = -1.0 if fill.side is OrderSide.BUY else 1.0
-        self._cash += sign * float(fill.quantity) * float(fill.price)
+        sign = Decimal("-1") if fill.side is OrderSide.BUY else Decimal("1")
+        self._cash += sign * fill.quantity * fill.price
 
     @override
     def on_bar(self, bar: Bar, ctx: Any = None) -> None:
@@ -114,47 +119,49 @@ class DynamicPositionSizing(Strategy):
             qty = self.compute_size(bar.close, atr_val)
             if qty > 0:
                 self.sizes_history.append(qty)
-                self.buy(bar.instrument_id, float(qty))
+                self.buy(bar.instrument_id, Decimal(qty))
         elif fast_val < slow_val and pos > 0:
             self.sell(bar.instrument_id, pos)
 
-    def _estimate_equity(self, price: float) -> float:
+    def _estimate_equity(self, price: Decimal) -> Decimal:
         equity = self._cash
         for qty in self.ctx.positions().values():
-            equity += float(qty) * float(price)
+            equity += qty * price
         return equity
 
-    def compute_size(self, price: float, atr_val: float) -> int:
-        price = float(price)
-        atr_val = float(atr_val)
-        equity = self._estimate_equity(price)
-        if equity <= 0 or price <= 0:
+    def compute_size(self, price: Decimal | float, atr_val: Decimal | float) -> int:
+        price_d = _d(price)
+        atr_d = _d(atr_val)
+        equity = self._estimate_equity(price_d)
+        if equity <= 0 or price_d <= 0:
             return 0
 
         if self.mode == "fixed_lot":
             qty = int(self.fixed_quantity)
         elif self.mode == "fixed_fractional":
             # Risk 1% of equity with a 2% default stop distance
-            stop_dist = max(1.0, price * 0.02)
+            stop_dist = max(Decimal("1"), price_d * Decimal("0.02"))
             risk_budget = equity * self.risk_pct
-            qty = int(risk_budget / stop_dist)
+            qty = int((risk_budget / stop_dist).to_integral_value(rounding=ROUND_DOWN))
         elif self.mode == "volatility_targeted":
             # Risk 1% of equity targeting ATR stop distance
-            stop_dist = max(1.0, atr_val * self.atr_stop_mult)
+            stop_dist = max(Decimal("1"), atr_d * self.atr_stop_mult)
             risk_budget = equity * self.risk_pct
-            qty = int(risk_budget / stop_dist)
+            qty = int((risk_budget / stop_dist).to_integral_value(rounding=ROUND_DOWN))
         else:
             qty = int(self.fixed_quantity)
 
         # Cap at available cash (no leverage)
-        affordable = int(max(0.0, self._cash) / price)
+        affordable = int(
+            (max(Decimal("0"), self._cash) / price_d).to_integral_value(rounding=ROUND_DOWN)
+        )
         return min(max(1, qty), affordable)
 
 
 def compare_sizing_modes(
     bars: int = 150,
-    capital: float = 100_000.0,
-    risk_pct: float = 0.01,
+    capital: Decimal | float = Decimal("100000"),
+    risk_pct: Decimal | float = Decimal("0.01"),
 ) -> dict[str, dict[str, object]]:
     """Execute all three position sizing modes across the same bar series and compare."""
     modes = ["fixed_lot", "fixed_fractional", "volatility_targeted"]
@@ -181,19 +188,23 @@ def compare_sizing_modes(
 def run(
     bars: int = 150,
     mode: str = "fixed_fractional",
-    fixed_quantity: float = 10.0,
-    risk_pct: float = 0.01,
+    fixed_quantity: Decimal | float = Decimal("10"),
+    risk_pct: Decimal | float = Decimal("0.01"),
     atr_period: int = 14,
-    atr_stop_mult: float = 2.0,
-    capital: float = 100_000.0,
+    atr_stop_mult: Decimal | float = Decimal("2"),
+    capital: Decimal | float = Decimal("100000"),
     compare: bool = False,
     use_synthetic: bool = True,
 ) -> dict[str, object]:
+    risk_pct_d = _d(risk_pct)
+    fixed_quantity_d = _d(fixed_quantity)
+    atr_stop_mult_d = _d(atr_stop_mult)
+    capital_d = _d(capital)
     if compare:
-        comparison = compare_sizing_modes(bars=bars, capital=capital, risk_pct=risk_pct)
+        comparison = compare_sizing_modes(bars=bars, capital=capital_d, risk_pct=risk_pct_d)
         return {
             "strategy": {"name": "dynamic_position_sizing", "mode": "comparison"},
-            "config": {"bars": bars, "compare": True, "risk_pct": risk_pct},
+            "config": {"bars": bars, "compare": True, "risk_pct": risk_pct_d},
             "result": comparison,
         }
 
@@ -207,22 +218,22 @@ def run(
         mode=mode,
         fast=10,
         slow=30,
-        fixed_quantity=fixed_quantity,
-        risk_pct=risk_pct,
+        fixed_quantity=fixed_quantity_d,
+        risk_pct=risk_pct_d,
         atr_period=atr_period,
-        atr_stop_mult=atr_stop_mult,
-        capital=capital,
+        atr_stop_mult=atr_stop_mult_d,
+        capital=capital_d,
     )
     report = replay_report(
         strat,
         bars_list,
         {
             "mode": mode,
-            "fixed_quantity": fixed_quantity,
-            "risk_pct": risk_pct,
+            "fixed_quantity": fixed_quantity_d,
+            "risk_pct": risk_pct_d,
             "atr_period": atr_period,
-            "atr_stop_mult": atr_stop_mult,
-            "capital": capital,
+            "atr_stop_mult": atr_stop_mult_d,
+            "capital": capital_d,
             "source": source,
         },
         config_extra={"bars": len(bars_list)},
@@ -242,14 +253,24 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
         help="position sizing model",
     )
     _ = parser.add_argument(
-        "--fixed-quantity", type=float, default=10.0, help="fixed quantity for fixed_lot mode"
+        "--fixed-quantity",
+        type=Decimal,
+        default=Decimal("10"),
+        help="fixed quantity for fixed_lot mode",
     )
     _ = parser.add_argument(
-        "--risk-pct", type=float, default=0.01, help="fraction of equity risked per trade"
+        "--risk-pct",
+        type=Decimal,
+        default=Decimal("0.01"),
+        help="fraction of equity risked per trade",
     )
     _ = parser.add_argument("--atr-period", type=int, default=14, help="ATR period")
-    _ = parser.add_argument("--atr-stop-mult", type=float, default=2.0, help="ATR stop multiplier")
-    _ = parser.add_argument("--capital", type=float, default=100_000.0, help="initial capital")
+    _ = parser.add_argument(
+        "--atr-stop-mult", type=Decimal, default=Decimal("2"), help="ATR stop multiplier"
+    )
+    _ = parser.add_argument(
+        "--capital", type=Decimal, default=Decimal("100000"), help="initial capital"
+    )
     _ = parser.add_argument(
         "--compare", action="store_true", help="run all three sizing models and compare"
     )

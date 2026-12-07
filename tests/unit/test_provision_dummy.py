@@ -78,10 +78,10 @@ def test_dummy_catalog_reads_exact_decimal(tmp_path: Path) -> None:
     build_lakehouse(root)
     parquet = next((catalog_dir(root) / "RELIANCE").glob("*.parquet"))
     con = duckdb.connect()
-    value = con.execute(
-        f"SELECT close FROM read_parquet('{parquet}') ORDER BY ts LIMIT 1"
-    ).fetchone()[0]
+    row = con.execute(f"SELECT close FROM read_parquet('{parquet}') ORDER BY ts LIMIT 1").fetchone()
     con.close()
+    assert row is not None
+    value = row[0]
     assert isinstance(value, Decimal)
 
 

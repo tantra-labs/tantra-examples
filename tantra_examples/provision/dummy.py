@@ -86,7 +86,7 @@ MF_COMPANY_FUNDAMENTALS: dict[str, tuple[str, str, str, str, str]] = {
 #: Synthetic holdings per scheme: (isin, holding_name, weight_pct). A few weights
 #: reference ISINs absent from ``companies`` so the lookthrough coverage is honest
 #: (``coverage_pct < 100``) rather than silently complete.
-_MF_HOLDINGS: dict[str, list[tuple[str, str, str]]] = {
+_MF_HOLDINGS: dict[str, list[tuple[str, str | None, Decimal | str]]] = {
     "122639": [
         ("INE002A01018", "Reliance Industries Ltd", "20.0"),
         ("INE467B01029", "Tata Consultancy Services Ltd", "15.0"),

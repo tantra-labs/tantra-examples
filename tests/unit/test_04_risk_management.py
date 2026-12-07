@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from tantra.order import OrderSide
 
 _PATH = Path(__file__).resolve().parents[2] / "examples" / "strategies" / "04_risk_management.py"
 
@@ -83,11 +84,16 @@ def _replay(example, closes, **kw):
 def test_equity_estimate_subtracts_cash_spent_on_buys(example):
     closes = [100.0 + 0.5 * i for i in range(40)]
     strat, res = _replay(example, closes)
-    assert len(res.fills) == 1 and res.fills[0].side.value == "buy"
+    assert len(res.fills) == 1
+    assert (
+        res.fills[0].side.value
+        if isinstance(res.fills[0].side, OrderSide)
+        else res.fills[0].side.code.lower()
+    ) == "buy"
     fill = res.fills[0]
     # starting cash + the position's unrealised P&L, not starting cash + the whole position value
     expected = Decimal("100000") + fill.quantity * (Decimal(str(closes[-1])) - fill.price)
-    assert strat._estimate_equity(closes[-1]) == pytest.approx(expected)
+    assert strat._estimate_equity(Decimal(str(closes[-1]))) == pytest.approx(expected)
 
 
 def test_exit_signal_is_not_blocked_by_the_position_cap(example):
@@ -97,7 +103,11 @@ def test_exit_signal_is_not_blocked_by_the_position_cap(example):
     _, res = _replay(
         example, closes, max_drawdown_pct=0.9, max_daily_loss_pct=0.5, max_position_pct=0.2
     )
-    sells = [f for f in res.fills if f.side.value == "sell"]
+    sells = [
+        f
+        for f in res.fills
+        if (f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()) == "sell"
+    ]
     assert sells, "the death cross must close the position even when it is over the cap"
 
     def sma(i: int, n: int) -> float:
@@ -113,4 +123,6 @@ def test_daily_loss_limit_flattens_on_a_gap_down(example):
     _, res = _replay(
         example, closes, max_drawdown_pct=0.9, max_daily_loss_pct=0.02, max_position_pct=0.2
     )
-    assert [f.side.value for f in res.fills][-1] == "sell"
+    assert [
+        f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower() for f in res.fills
+    ][-1] == "sell"

@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 import importlib.util
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -101,10 +102,10 @@ def test_fold_opens_a_new_frame_when_the_minute_changes(example):
         return QuoteTick(
             instrument_id=instrument_id,
             ts=int(at.timestamp() * 1e9),
-            bid_price=bid,
-            ask_price=ask,
-            bid_size=1.0,
-            ask_size=1.0,
+            bid_price=Decimal(str(bid)),
+            ask_price=Decimal(str(ask)),
+            bid_size=Decimal("1"),
+            ask_size=Decimal("1"),
         )
 
     utc = dt.UTC
@@ -182,10 +183,10 @@ def test_fold_keeps_one_frame_per_instrument_minute_when_ticks_interleave(exampl
         return QuoteTick(
             instrument_id=instrument_id,
             ts=base + offset_ms * 1_000_000,
-            bid_price=mid - 1.0,
-            ask_price=mid + 1.0,
-            bid_size=1.0,
-            ask_size=1.0,
+            bid_price=Decimal(str(mid - 1.0)),
+            ask_price=Decimal(str(mid + 1.0)),
+            bid_size=Decimal("1"),
+            ask_size=Decimal("1"),
         )
 
     frames = example._fold(

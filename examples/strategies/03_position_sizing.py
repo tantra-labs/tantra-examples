@@ -35,11 +35,14 @@ from __future__ import annotations
 
 import argparse
 import sys
+from decimal import Decimal
 from typing import Any
 
+from tantra.bar import Bar
 from tantra.base import Strategy
 from tantra.indicators import Atr, Sma
 from tantra.order import OrderSide
+from tantra.trade import Trade
 
 from tantra_examples.cli import run_example
 from tantra_examples.replay_report import replay_report
@@ -89,7 +92,7 @@ class SmaSizing(Strategy):
         kelly_fraction: float = 0.5,
         kelly_cap: float = 0.25,
         kelly_min_trades: int = 3,
-        equity: float = 100_000.0,
+        equity: Decimal | float = Decimal("100000"),
     ) -> None:
         super().__init__()
         self.fast_sma = Sma(fast)
@@ -102,18 +105,18 @@ class SmaSizing(Strategy):
         self.kelly_fraction = kelly_fraction
         self.kelly_cap = kelly_cap
         self.kelly_min_trades = kelly_min_trades
-        self.equity = equity
-        self._entry_price: float | None = None
+        self.equity = float(equity)
+        self._entry_price: Decimal | None = None
         self._trade_returns: list[float] = []  # closed round trips: exit / entry - 1
 
-    def on_fill(self, fill) -> None:
+    def on_fill(self, fill: Trade) -> None:
         if fill.side is OrderSide.BUY:
             self._entry_price = fill.price
         elif self._entry_price:
-            self._trade_returns.append(float(fill.price) / float(self._entry_price) - 1.0)
+            self._trade_returns.append(float(fill.price / self._entry_price) - 1.0)
             self._entry_price = None
 
-    def on_bar(self, bar, ctx: Any = None) -> None:
+    def on_bar(self, bar: Bar, ctx: Any = None) -> None:
         close = bar.close
         fast_val = self.fast_sma.update(close)
         slow_val = self.slow_sma.update(close)
@@ -134,7 +137,7 @@ class SmaSizing(Strategy):
         elif fast_val < slow_val and position > 0:
             self.sell(bar.instrument_id, position)
 
-    def _size(self, atr_val: float, price: float) -> int:
+    def _size(self, atr_val: Decimal | float, price: Decimal | float) -> int:
         """Shares to buy, never more than ``equity`` can pay for (no leverage)."""
         if self.sizing == "volatility":
             qty = max(1, int(self.equity * self.risk_pct / (float(atr_val) * 2)))

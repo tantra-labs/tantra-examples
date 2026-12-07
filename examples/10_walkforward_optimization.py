@@ -13,6 +13,7 @@ Pitfalls::
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -24,10 +25,10 @@ from tantra_examples import (
 )
 
 
-def _sharpe_objective(bars: list[Any], params: dict[str, Any]) -> float:
+def _sharpe_objective(bars: Sequence[Any], params: dict[str, Any]) -> float:
     """Return the backtest Sharpe for a given SMA lookback (as a float score)."""
     lookback = int(params["lookback"])
-    backtest = Backtest(bars, initial_cash="500000.00")
+    backtest = Backtest(list(bars), initial_cash="500000.00")
     result = backtest.run(_make_sma_signal(lookback))
     return float(result.metrics.sharpe)
 

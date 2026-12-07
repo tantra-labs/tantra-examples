@@ -34,11 +34,15 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
+from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
+from tantra.bar import Bar
 from tantra.base import Strategy
 from tantra.indicators import Sma
+from tantra.instrument import InstrumentId
 from tantra.order import OrderSide
+from tantra.trade import Trade
 
 from tantra_examples.cli import run_example
 from tantra_examples.replay_report import replay_report
@@ -52,9 +56,9 @@ _DEFAULT_SYMBOLS = ("RELIANCE", "TCS", "INFY", "HDFCBANK")
 _STEPS = (0.5, 0.25, 3.0, 1.5)  # per-symbol ramp slope, so the weights drift apart
 
 
-def basket_bars(bars: int, symbols: tuple[str, ...] = _DEFAULT_SYMBOLS) -> list:
+def basket_bars(bars: int, symbols: tuple[str, ...] = _DEFAULT_SYMBOLS) -> list[Bar]:
     """Daily bars for every symbol: the same 2500 start, a different ramp slope per symbol."""
-    out = []
+    out: list[Bar] = []
     for i, d in enumerate(weekdays_func(dt.date(2026, 1, 1), bars)):
         for k, sym in enumerate(symbols):
             out.append(bar(sym, d, 2500.0 + i * _STEPS[k % len(_STEPS)]))
@@ -81,28 +85,28 @@ class BasketSma(Strategy):
         slow: int = 30,
         rebalance_every: int = 20,
         symbols: tuple[str, ...] = _DEFAULT_SYMBOLS,
-        capital: float = 100_000.0,
+        capital: Decimal | float = Decimal("100000"),
     ) -> None:
         super().__init__()
         self.fast = fast
         self.slow = slow
         self.rebalance_every = rebalance_every
         self.symbols = symbols
-        self._cash = capital
+        self._cash = capital if isinstance(capital, Decimal) else Decimal(str(capital))
         self._fast_sma: dict[str, Sma] = {}
         self._slow_sma: dict[str, Sma] = {}
         self._bar_count: dict[str, int] = {}  # usable (post-warm-up) bars seen per symbol
-        self._iids: dict[str, Any] = {}
-        self._last_close: dict[str, float] = {}
+        self._iids: dict[str, InstrumentId] = {}
+        self._last_close: dict[str, Decimal] = {}
 
-    def on_fill(self, fill) -> None:
-        sign = -1.0 if fill.side is OrderSide.BUY else 1.0
-        self._cash += sign * float(fill.quantity) * float(fill.price)
+    def on_fill(self, fill: Trade) -> None:
+        sign = Decimal("-1") if fill.side is OrderSide.BUY else Decimal("1")
+        self._cash += sign * fill.quantity * fill.price
 
-    def on_bar(self, bar, ctx: Any = None) -> None:
+    def on_bar(self, bar: Bar, ctx: Any = None) -> None:
         sym = bar.instrument_id.symbol
         self._iids[sym] = bar.instrument_id
-        self._last_close[sym] = float(bar.close)
+        self._last_close[sym] = bar.close
 
         # Initialize indicators for this symbol
         if sym not in self._fast_sma:
@@ -126,19 +130,26 @@ class BasketSma(Strategy):
         elif position > 0 and count % self.rebalance_every == 0:
             self._trade_to(bar.instrument_id, bar.close, position)  # rebalance this member
 
-    def _equity(self) -> float:
+    def _equity(self) -> Decimal:
         held = sum(
-            float(self.position(self._iids[s])) * float(px) for s, px in self._last_close.items()
+            (self.position(self._iids[s]) * px for s, px in self._last_close.items()),
+            Decimal("0"),
         )
         return self._cash + held
 
-    def _trade_to(self, iid, price: float, position: float) -> None:
+    def _trade_to(self, iid: InstrumentId, price: Decimal, position: Decimal) -> None:
         """Buy or sell the difference between ``position`` and the equal-weight target."""
-        price = float(price)
-        target = int(self._equity() / len(self.symbols) / price)
-        delta = target - position
+        target = int(
+            (self._equity() / Decimal(len(self.symbols)) / price).to_integral_value(
+                rounding=ROUND_DOWN
+            )
+        )
+        delta = Decimal(target) - position
         if delta > 0:
-            qty = min(int(delta), int(max(self._cash, 0.0) / price))
+            affordable = int(
+                (max(self._cash, Decimal("0")) / price).to_integral_value(rounding=ROUND_DOWN)
+            )
+            qty = min(int(delta), affordable)
             if qty > 0:
                 self.buy(iid, qty)
         elif delta < 0:

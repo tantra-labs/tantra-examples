@@ -45,6 +45,10 @@ from tantra_examples.cli import add_out_arg, emit_json, make_parser
 __all__ = ["main", "run"]
 
 
+def _d(val: D | float | int) -> D:
+    return val if isinstance(val, D) else D(str(val))
+
+
 def _simulate_intraday_path(
     spot_open: float, drift: float, vol: float, steps: int, seed: int = 42
 ) -> list[float]:
@@ -64,56 +68,59 @@ def _simulate_intraday_path(
 def run(
     underlying: str = "BANKNIFTY",
     expiry: dt.date | None = None,
-    spot_at_open: float = 50000.0,
-    strike: float | None = None,
-    iv: float = 0.15,
+    spot_at_open: D | float = D("50000"),
+    strike: D | float | None = None,
+    iv: D | float = D("0.15"),
     lot_size: int = 15,
     intraday_steps: int = 100,
-    rebalance_threshold: float = 0.1,  # rebalance when delta exceeds this
+    rebalance_threshold: D | float = D("0.1"),  # rebalance when delta exceeds this
 ) -> dict[str, Any]:
     expiry = expiry or dt.date(2024, 12, 25)
-    strike = D(str(strike or round(spot_at_open / 100) * 100))
-    tau_open = 1.0 / 365.0  # expiry day: ~1 day to expiry
-    r = 0.07
+    spot_open_d = _d(spot_at_open)
+    strike_d = _d(strike) if strike is not None else D(round(float(spot_open_d) / 100) * 100)
+    iv_d = _d(iv)
+    tau_open_d = D(1) / D(365)  # expiry day: ~1 day to expiry
+    r_d = D("0.07")
 
     # Initial straddle at open
-    call_price_open = bs_price(OptionKind.CALL, spot_at_open, strike, tau_open, iv, r)
-    put_price_open = bs_price(OptionKind.PUT, spot_at_open, strike, tau_open, iv, r)
+    call_price_open = bs_price(OptionKind.CALL, spot_open_d, strike_d, tau_open_d, iv_d, r_d)
+    put_price_open = bs_price(OptionKind.PUT, spot_open_d, strike_d, tau_open_d, iv_d, r_d)
 
-    call_greeks_open = bs_greeks(OptionKind.CALL, spot_at_open, strike, tau_open, iv, r)
-    put_greeks_open = bs_greeks(OptionKind.PUT, spot_at_open, strike, tau_open, iv, r)
+    call_greeks_open = bs_greeks(OptionKind.CALL, spot_open_d, strike_d, tau_open_d, iv_d, r_d)
+    put_greeks_open = bs_greeks(OptionKind.PUT, spot_open_d, strike_d, tau_open_d, iv_d, r_d)
 
     # Delta-neutral: long 1 call + long 1 put (net delta ≈ 0 near ATM)
     # Rebalance by adjusting position to stay delta-neutral
-    path = _simulate_intraday_path(spot_at_open, 0.0, iv, intraday_steps)
+    path = _simulate_intraday_path(float(spot_open_d), 0.0, float(iv_d), intraday_steps)
 
-    rebalance_log = []
+    rebalance_log: list[dict[str, Any]] = []
     position = {"call": D(1), "put": D(1)}  # quantities (Decimal, delta is Decimal)
     cash_flow = D(0)  # cash from rebalancing
     theta_pnl = D(0)  # time decay accrued by the position held at each step (negative when long)
-    rebalance_threshold = D(str(rebalance_threshold))
+    threshold_d = _d(rebalance_threshold)
 
     for i, spot in enumerate(path):
-        tau = max(1e-6, (intraday_steps - i) / intraday_steps * tau_open)
+        spot_d = D(str(spot))
+        tau_d = max(D("1e-6"), D(intraday_steps - i) / D(intraday_steps) * tau_open_d)
 
-        call_greeks = bs_greeks(OptionKind.CALL, spot, strike, tau, iv, r)
-        put_greeks = bs_greeks(OptionKind.PUT, spot, strike, tau, iv, r)
+        call_greeks = bs_greeks(OptionKind.CALL, spot_d, strike_d, tau_d, iv_d, r_d)
+        put_greeks = bs_greeks(OptionKind.PUT, spot_d, strike_d, tau_d, iv_d, r_d)
 
         net_delta = position["call"] * call_greeks.delta + position["put"] * put_greeks.delta
 
         # Rebalance if |delta| > threshold
-        if abs(net_delta) > rebalance_threshold:
+        if abs(net_delta) > threshold_d:
             # Adjust position to neutralize delta (simplified: flip one leg)
             adjustment = -net_delta / call_greeks.delta
             position["call"] += adjustment
             # Cash cost of adjustment
-            call_price = bs_price(OptionKind.CALL, spot, strike, tau, iv, r)
+            call_price = bs_price(OptionKind.CALL, spot_d, strike_d, tau_d, iv_d, r_d)
             cash_flow -= adjustment * call_price * lot_size
             rebalance_log.append(
                 {
                     "step": i,
                     "time_fraction": i / intraday_steps,
-                    "spot": spot,
+                    "spot": spot_d,
                     "net_delta_before": net_delta,
                     "adjustment": adjustment,
                     "cash_flow": -adjustment * call_price * lot_size,
@@ -129,8 +136,8 @@ def run(
 
     # Final P&L at expiry (assume spot ends at last path value)
     spot_expiry = D(str(path[-1]))
-    call_payoff = max(D(0), spot_expiry - strike)
-    put_payoff = max(D(0), strike - spot_expiry)
+    call_payoff = max(D(0), spot_expiry - strike_d)
+    put_payoff = max(D(0), strike_d - spot_expiry)
 
     total_payoff = (position["call"] * call_payoff + position["put"] * put_payoff) * lot_size
     initial_cost = (call_price_open + put_price_open) * lot_size
@@ -140,12 +147,12 @@ def run(
         "config": {
             "underlying": underlying,
             "expiry": expiry.isoformat(),
-            "strike": strike,
-            "spot_at_open": spot_at_open,
-            "iv": iv,
+            "strike": strike_d,
+            "spot_at_open": spot_open_d,
+            "iv": iv_d,
             "lot_size": lot_size,
             "intraday_steps": intraday_steps,
-            "rebalance_threshold": rebalance_threshold,
+            "rebalance_threshold": threshold_d,
         },
         "initial": {
             "call_price": call_price_open,
@@ -169,12 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--underlying", type=str, default="BANKNIFTY")
     parser.add_argument("--expiry", type=lambda s: dt.date.fromisoformat(s), default=None)
-    parser.add_argument("--spot", type=float, default=50000.0)
-    parser.add_argument("--strike", type=float, default=None)
-    parser.add_argument("--iv", type=float, default=0.15)
+    parser.add_argument("--spot", type=D, default=D("50000"))
+    parser.add_argument("--strike", type=D, default=None)
+    parser.add_argument("--iv", type=D, default=D("0.15"))
     parser.add_argument("--lot-size", type=int, default=15)
     parser.add_argument("--steps", type=int, default=100)
-    parser.add_argument("--threshold", type=float, default=0.1)
+    parser.add_argument("--threshold", type=D, default=D("0.1"))
     add_out_arg(parser)
     args = parser.parse_args(argv)
 

@@ -39,6 +39,7 @@ from typing import Any
 
 from tantra.base import Strategy
 from tantra.indicators import Sma
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
@@ -104,7 +105,8 @@ def run(
     cash = capital
     held = 0.0
     for f in result.fills:
-        sign = 1.0 if f.side.value == "buy" else -1.0
+        side_str = f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()
+        sign = 1.0 if side_str == "buy" else -1.0
         cash -= sign * float(f.quantity) * float(f.price)
         held += sign * float(f.quantity)
     final_equity = cash + held * float(bars_list[-1].close) if bars_list else capital

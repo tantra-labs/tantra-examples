@@ -65,6 +65,10 @@ SESSION_CLOSE_MINUTE = 15 * 60 + 30  # 15:30 IST
 SESSION_MINUTES = SESSION_CLOSE_MINUTE - SESSION_OPEN_MINUTE
 
 
+def _d(val: D | float | int) -> D:
+    return val if isinstance(val, D) else D(str(val))
+
+
 def _simulate_intraday_path(
     spot_open: float, vol: float, steps: int, seed: int = 42
 ) -> list[float]:
@@ -80,35 +84,38 @@ def _simulate_intraday_path(
 
 def run(
     underlying: str = "NIFTY",
-    spot_at_entry: float = 24000.0,
-    put_short_strike: float = 23500.0,
-    put_long_strike: float = 23300.0,
-    call_short_strike: float = 24500.0,
-    call_long_strike: float = 24700.0,
-    iv: float = 0.15,
+    spot_at_entry: D | float = D("24000"),
+    put_short_strike: D | float = D("23500"),
+    put_long_strike: D | float = D("23300"),
+    call_short_strike: D | float = D("24500"),
+    call_long_strike: D | float = D("24700"),
+    iv: D | float = D("0.15"),
     lot_size: int = 50,
     steps: int = 72,  # 5-min bars 09:20 -> 15:20
     dte: int = 7,  # days to expiry at entry
-    delta_bound: float = 0.25,  # underlying units; hedge when |net delta| exceeds
-    gamma_bound: float = 0.005,
-    vega_bound: float = 0.50,
+    delta_bound: D | float = D("0.25"),  # underlying units; hedge when |net delta| exceeds
+    gamma_bound: D | float = D("0.005"),
+    vega_bound: D | float = D("0.50"),
     seed: int = 42,
 ) -> dict[str, Any]:
     """Short iron condor opened at entry; delta-hedged intraday; square off at 15:20."""
+    spot_entry_d = _d(spot_at_entry)
     strikes = {
-        "put_short": D(str(put_short_strike)),
-        "put_long": D(str(put_long_strike)),
-        "call_short": D(str(call_short_strike)),
-        "call_long": D(str(call_long_strike)),
+        "put_short": _d(put_short_strike),
+        "put_long": _d(put_long_strike),
+        "call_short": _d(call_short_strike),
+        "call_long": _d(call_long_strike),
     }
-    r = 0.07
+    iv_d = _d(iv)
+    r_d = D("0.07")
+    delta_bound_d = _d(delta_bound)
+    gamma_bound_d = _d(gamma_bound)
+    vega_bound_d = _d(vega_bound)
 
-    def tau_at(minute_of_session: float) -> float:
+    def tau_at(minute_of_session: float) -> D:
         """Years to expiry: whole days left plus the session fraction of today."""
-        return max(
-            1e-6,
-            dte / 365.0 + (SESSION_MINUTES - minute_of_session) / (SESSION_MINUTES * 365.0),
-        )
+        tau_val = dte / 365.0 + (SESSION_MINUTES - minute_of_session) / (SESSION_MINUTES * 365.0)
+        return max(D("1e-6"), D(str(tau_val)))
 
     tau_entry = tau_at(ENTRY_MINUTE - SESSION_OPEN_MINUTE)
 
@@ -116,11 +123,11 @@ def run(
     prem = {
         leg: bs_price(
             OptionKind.PUT if leg.startswith("put") else OptionKind.CALL,
-            spot_at_entry,
+            spot_entry_d,
             strike,
             tau_entry,
-            iv,
-            r,
+            iv_d,
+            r_d,
         )
         for leg, strike in strikes.items()
     }
@@ -134,18 +141,23 @@ def run(
         + option_sell_stt(prem["call_long"], lot_size)
     )
 
-    path = _simulate_intraday_path(spot_at_entry, iv, steps, seed)
-    bounds = GreekRiskBounds(max_net_delta=delta_bound, max_gamma=gamma_bound, max_vega=vega_bound)
+    path = _simulate_intraday_path(float(spot_entry_d), float(iv_d), steps, seed)
+    bounds = GreekRiskBounds(
+        max_net_delta=delta_bound_d,
+        max_gamma=gamma_bound_d,
+        max_vega=vega_bound_d,
+    )
 
     hedge_trades: list[dict[str, Any]] = []
     greek_snapshots: list[dict[str, Any]] = []
     breach_count = 0
     hedge_cash = D(0)  # cash from underlying hedges (buy -> negative, sell -> positive)
 
-    last_spot = path[-1]
+    last_spot_d = D(str(path[-1]))
     last_step = len(path) - 1
     last_tau = tau_entry
     for i, spot in enumerate(path):
+        spot_d = D(str(spot))
         step_abs_minute = ENTRY_MINUTE + i * ((SQUARE_OFF_MINUTE - ENTRY_MINUTE) / (last_step))
         step_minute = step_abs_minute - SESSION_OPEN_MINUTE
         tau = tau_at(step_minute)
@@ -155,30 +167,33 @@ def run(
         legs = {
             leg: bs_greeks(
                 OptionKind.PUT if leg.startswith("put") else OptionKind.CALL,
-                spot,
+                spot_d,
                 strike,
                 tau,
-                iv,
-                r,
+                iv_d,
+                r_d,
             )
             for leg, strike in strikes.items()
         }
         net_delta = sum(
-            (-D(1) if leg.endswith("_short") else D(1)) * g.delta for leg, g in legs.items()
+            ((-D(1) if leg.endswith("_short") else D(1)) * g.delta for leg, g in legs.items()),
+            D(0),
         )
         net_gamma = sum(
-            (-D(1) if leg.endswith("_short") else D(1)) * g.gamma for leg, g in legs.items()
+            ((-D(1) if leg.endswith("_short") else D(1)) * g.gamma for leg, g in legs.items()),
+            D(0),
         )
         net_vega = sum(
-            (-D(1) if leg.endswith("_short") else D(1)) * g.vega for leg, g in legs.items()
+            ((-D(1) if leg.endswith("_short") else D(1)) * g.vega for leg, g in legs.items()),
+            D(0),
         )
 
         greek_snapshots.append(
             {
                 "step": i,
                 "time": f"{int(step_abs_minute) // 60:02d}:{int(step_abs_minute) % 60:02d}",
-                "spot": spot,
-                "tau_days": tau * 365.0,
+                "spot": spot_d,
+                "tau_days": tau * D(365),
                 "net_delta": net_delta,
                 "net_gamma": net_gamma,
                 "net_vega": net_vega,
@@ -189,24 +204,24 @@ def run(
         breach_count += len(breaches)
 
         # Delta hedge: flatten net delta with the underlying futures (delta = 1 per unit).
-        if abs(net_delta) > delta_bound:
+        if abs(net_delta) > delta_bound_d:
             hedge_qty = round(-net_delta)  # opposite sign to flatten
             if hedge_qty != 0:
-                hedge_cash -= hedge_qty * D(str(spot))  # buy -> cash out, sell -> cash in
+                hedge_cash -= hedge_qty * spot_d  # buy -> cash out, sell -> cash in
                 hedge_trades.append(
                     {
                         "step": i,
                         "time": greek_snapshots[-1]["time"],
-                        "spot": spot,
+                        "spot": spot_d,
                         "net_delta_before": net_delta,
                         "hedge_qty": hedge_qty,
-                        "cash_flow": -hedge_qty * D(str(spot)),
+                        "cash_flow": -hedge_qty * spot_d,
                     }
                 )
 
         # Hard square-off at 15:20 IST: close the loop at this step.
         if step_abs_minute >= SQUARE_OFF_MINUTE:
-            last_spot = spot
+            last_spot_d = spot_d
             last_step = i
             break
 
@@ -215,31 +230,31 @@ def run(
     close_prem = {
         leg: bs_price(
             OptionKind.PUT if leg.startswith("put") else OptionKind.CALL,
-            last_spot,
+            last_spot_d,
             strike,
             tau_exit,
-            iv,
-            r,
+            iv_d,
+            r_d,
         )
         for leg, strike in strikes.items()
     }
     # Short legs: keep (open - close) premium per lot.
     leg_pnl = {leg: (prem[leg] - close_prem[leg]) * lot_size for leg in strikes}
-    gross_pnl = sum(leg_pnl.values())
+    gross_pnl = sum(leg_pnl.values(), D(0))
     net_pnl = gross_pnl - stt_total + hedge_cash
 
     return {
         "config": {
             "underlying": underlying,
-            "spot_at_entry": spot_at_entry,
+            "spot_at_entry": spot_entry_d,
             "strikes": strikes,
-            "iv": iv,
+            "iv": iv_d,
             "lot_size": lot_size,
             "steps": steps,
             "dte": dte,
-            "delta_bound": delta_bound,
-            "gamma_bound": gamma_bound,
-            "vega_bound": vega_bound,
+            "delta_bound": delta_bound_d,
+            "gamma_bound": gamma_bound_d,
+            "vega_bound": vega_bound_d,
             "seed": seed,
         },
         "entry": {
@@ -259,7 +274,7 @@ def run(
         },
         "exit": {
             "time": "15:20",
-            "spot": last_spot,
+            "spot": last_spot_d,
             "premiums": close_prem,
             "leg_pnl": leg_pnl,
         },
@@ -276,7 +291,7 @@ def run(
             "net_pnl": net_pnl,
             "return_on_credit_pct": (net_pnl / (net_credit * lot_size) * 100)
             if net_credit > 0
-            else 0.0,
+            else D(0),
         },
     }
 
@@ -284,28 +299,28 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--underlying", type=str, default="NIFTY")
-    parser.add_argument("--spot", type=float, default=24000.0)
-    parser.add_argument("--put-short", type=float, default=23500.0)
-    parser.add_argument("--put-long", type=float, default=23300.0)
-    parser.add_argument("--call-short", type=float, default=24500.0)
-    parser.add_argument("--call-long", type=float, default=24700.0)
-    parser.add_argument("--wings", type=float, default=None)
-    parser.add_argument("--iv", type=float, default=0.15)
+    parser.add_argument("--spot", type=D, default=D("24000"))
+    parser.add_argument("--put-short", type=D, default=D("23500"))
+    parser.add_argument("--put-long", type=D, default=D("23300"))
+    parser.add_argument("--call-short", type=D, default=D("24500"))
+    parser.add_argument("--call-long", type=D, default=D("24700"))
+    parser.add_argument("--wings", type=D, default=None)
+    parser.add_argument("--iv", type=D, default=D("0.15"))
     parser.add_argument("--lot-size", type=int, default=50)
     parser.add_argument("--steps", type=int, default=72)
     parser.add_argument("--dte", type=int, default=7)
-    parser.add_argument("--delta-bound", type=float, default=0.25)
-    parser.add_argument("--gamma-bound", type=float, default=0.005)
-    parser.add_argument("--vega-bound", type=float, default=0.50)
+    parser.add_argument("--delta-bound", type=D, default=D("0.25"))
+    parser.add_argument("--gamma-bound", type=D, default=D("0.005"))
+    parser.add_argument("--vega-bound", type=D, default=D("0.50"))
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)
     args = parser.parse_args(argv)
 
     if args.wings is not None:
         args.put_short = args.spot - args.wings
-        args.put_long = args.spot - 2.0 * args.wings
+        args.put_long = args.spot - D(2) * args.wings
         args.call_short = args.spot + args.wings
-        args.call_long = args.spot + 2.0 * args.wings
+        args.call_long = args.spot + D(2) * args.wings
 
     result = run(
         underlying=args.underlying,

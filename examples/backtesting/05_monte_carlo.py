@@ -47,6 +47,7 @@ from tantra.algo_analytics.monte_carlo import (
 )
 from tantra.base import Strategy
 from tantra.indicators import Sma
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
@@ -98,7 +99,8 @@ def _evaluate_replay(bars_list: list, strategy: Strategy) -> tuple[float, float]
     position = 0.0
     curve = [{"value": cash, "cash": cash, "date": str(bars_list[0].ts)}]
     for fill in result.fills:
-        sign = 1.0 if fill.side.value == "buy" else -1.0
+        side_str = fill.side.value if isinstance(fill.side, OrderSide) else fill.side.code.lower()
+        sign = 1.0 if side_str == "buy" else -1.0
         fq, fpx = float(fill.quantity), float(fill.price)
         notional = sign * fq * fpx
         cash -= notional

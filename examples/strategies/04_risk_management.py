@@ -33,11 +33,14 @@ from __future__ import annotations
 
 import argparse
 import sys
+from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
+from tantra.bar import Bar
 from tantra.base import Strategy
 from tantra.indicators import Sma
 from tantra.order import OrderSide
+from tantra.trade import Trade
 
 from tantra_examples.cli import run_example
 from tantra_examples.replay_report import replay_report
@@ -63,20 +66,20 @@ class RiskManagedSma(Strategy):
         super().__init__()
         self.fast_sma = Sma(fast)
         self.slow_sma = Sma(slow)
-        self.max_drawdown_pct = max_drawdown_pct
-        self.max_daily_loss_pct = max_daily_loss_pct
-        self.max_position_pct = max_position_pct
-        self._peak_equity = 100_000.0
-        self._day_start_equity = 100_000.0
-        self._current_day = None
-        self._last_equity: float | None = None
-        self._cash = 100_000.0
+        self.max_drawdown_pct = Decimal(str(max_drawdown_pct))
+        self.max_daily_loss_pct = Decimal(str(max_daily_loss_pct))
+        self.max_position_pct = Decimal(str(max_position_pct))
+        self._peak_equity = Decimal("100000")
+        self._day_start_equity = Decimal("100000")
+        self._current_day: int | None = None
+        self._last_equity: Decimal | None = None
+        self._cash = Decimal("100000")
 
-    def on_fill(self, fill) -> None:
-        sign = -1.0 if fill.side is OrderSide.BUY else 1.0
-        self._cash += sign * float(fill.quantity) * float(fill.price)
+    def on_fill(self, fill: Trade) -> None:
+        sign = Decimal("-1") if fill.side is OrderSide.BUY else Decimal("1")
+        self._cash += sign * fill.quantity * fill.price
 
-    def on_bar(self, bar, ctx: Any = None) -> None:
+    def on_bar(self, bar: Bar, ctx: Any = None) -> None:
         close = bar.close
         fast_val = self.fast_sma.update(close)
         slow_val = self.slow_sma.update(close)
@@ -97,7 +100,7 @@ class RiskManagedSma(Strategy):
         drawdown = (self._peak_equity - equity) / self._peak_equity
         daily_loss = (self._day_start_equity - equity) / self._day_start_equity
         position = self.position(bar.instrument_id)
-        position_pct = abs(float(position) * float(close)) / equity if equity > 0 else 0
+        position_pct = abs(position * close) / equity if equity > 0 else Decimal("0")
 
         if drawdown >= self.max_drawdown_pct:
             self._flatten_all()
@@ -114,15 +117,17 @@ class RiskManagedSma(Strategy):
             if qty > 0:
                 self.buy(bar.instrument_id, qty)
 
-    def _estimate_equity(self, price: float) -> float:
+    def _estimate_equity(self, price: Decimal) -> Decimal:
         """Rough equity estimate from cash + position value."""
         equity = self._cash  # starting cash, less what buys cost, plus what sells returned
         for qty in self.ctx.positions().values():
-            equity += float(qty) * float(price)
+            equity += qty * price
         return equity
 
-    def _size(self, price: float, equity: float) -> int:
-        max_qty = int(equity * self.max_position_pct / float(price))
+    def _size(self, price: Decimal, equity: Decimal) -> int:
+        max_qty = int(
+            (equity * self.max_position_pct / price).to_integral_value(rounding=ROUND_DOWN)
+        )
         return max(1, max_qty)
 
     def _flatten_all(self) -> None:

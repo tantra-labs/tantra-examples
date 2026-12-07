@@ -113,18 +113,24 @@ UNIVERSE_KEY = "nifty200_alpha30"
 EXCHANGE = "NSE"
 
 NAME = "equal_weight_rebalance"
-ALLOCATION = 0.995  # same cash buffer as the catalog strategy's config.toml
+ALLOCATION = Decimal("0.995")  # same cash buffer as the catalog strategy's config.toml
+
+
+def _d(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
 
 
 def build_strategy(
-    rebalance_days: int = 15, allocation: float = ALLOCATION, name: str = NAME
+    rebalance_days: int = 15,
+    allocation: Decimal | float = ALLOCATION,
+    name: str = NAME,
 ) -> PortfolioStrategy:
     """Equal-weight rebalance of the Alpha 30, composed from parts in code."""
     return PortfolioStrategy(
         NamedUniverse(UNIVERSE_KEY, EXCHANGE, point_in_time=True),
         EqualWeight(),
         EveryNDays(rebalance_days),
-        allocation=allocation,
+        allocation=_d(allocation),
         name=name,
     )
 
@@ -132,7 +138,7 @@ def build_strategy(
 def build_variant(
     weighting: str = "equal",
     schedule: str = "every:15d",
-    allocation: float = ALLOCATION,
+    allocation: Decimal | float = ALLOCATION,
 ) -> PortfolioStrategy:
     """Same universe, other parts, built from TOML-style params (raises ValueError if bad)."""
     params = {
@@ -141,15 +147,15 @@ def build_variant(
         "point_in_time": True,
         "weighting": weighting,
         "schedule": schedule,
-        "allocation": allocation,
+        "allocation": _d(allocation),
     }
     return build_portfolio_strategy(params, name="portfolio_rebalance")
 
 
-def _synthetic_bars(symbols: list[str], sessions: int) -> list:
+def _synthetic_bars(symbols: list[str], sessions: int) -> list[Bar]:
     """Deterministic daily bars: each name has its own base price, drift and wobble."""
     days = weekdays_func(dt.date(2026, 5, 4), sessions)
-    bars = []
+    bars: list[Bar] = []
     for k, symbol in enumerate(symbols):
         base = 100.0 + 37.0 * k
         slope = 0.002 * (1 if k % 3 else -1)
@@ -163,7 +169,7 @@ def _synthetic_bars(symbols: list[str], sessions: int) -> list:
 def _replay_at_last_close(strategy: PortfolioStrategy, bars: list[Bar]) -> ReplayResult:
     """Feed bars in order; fill each emitted market order at its instrument's last close."""
     result = ReplayResult()
-    last_close: dict[InstrumentId, float] = {}
+    last_close: dict[InstrumentId, Decimal] = {}
     strategy.on_start()
     for b in bars:
         last_close[b.instrument_id] = b.close
@@ -188,8 +194,8 @@ def _replay_at_last_close(strategy: PortfolioStrategy, bars: list[Bar]) -> Repla
 def run(
     bars: int = 60,
     rebalance_days: int = 15,
-    allocation: float = ALLOCATION,
-    capital: float = 1_000_000.0,
+    allocation: Decimal | float = ALLOCATION,
+    capital: Decimal | float = Decimal("1000000"),
     weighting: str | None = None,
     schedule: str | None = None,
 ) -> dict[str, Any]:
@@ -199,14 +205,16 @@ def run(
     is built from params via ``build_portfolio_strategy`` (``schedule`` defaults to
     ``every:<rebalance_days>d``).
     """
+    allocation_d = _d(allocation)
+    capital_d = _d(capital)
     equal = weighting in (None, "equal")
     if weighting is None and schedule is None:
-        strat = build_strategy(rebalance_days, allocation)
+        strat = build_strategy(rebalance_days, allocation_d)
         schedule_text = f"every:{rebalance_days}d"
     else:
         schedule_text = schedule or f"every:{rebalance_days}d"
-        strat = build_variant(weighting or "equal", schedule_text, allocation)
-    strat.bind(LedgerContext(cash=capital))
+        strat = build_variant(weighting or "equal", schedule_text, allocation_d)
+    strat.bind(LedgerContext(cash=capital_d))
 
     members = sorted(strat.universe(), key=lambda i: (i.symbol, i.exchange))
     symbols = [i.symbol for i in members]
@@ -215,16 +223,20 @@ def run(
 
     closes = {b.instrument_id: b.close for b in series}  # last write wins: final session
     positions = strat.ctx.positions()
-    equity = strat.ctx.cash().to_major() + sum(q * closes[i] for i, q in positions.items())
-    target = allocation / len(members) if equal else None
+    equity = strat.ctx.cash().to_major() + sum(
+        (q * closes[i] for i, q in positions.items()),
+        Decimal("0"),
+    )
+    target = allocation_d / Decimal(len(members)) if equal else None
+    weights_vals = [positions.get(i, Decimal(0)) * closes[i] / equity for i in members]
     holdings = [
         {
             "symbol": i.symbol,
-            "quantity": positions.get(i, 0.0),
+            "quantity": positions.get(i, Decimal(0)),
             "close": closes[i],
-            "weight": positions.get(i, Decimal(0)) * closes[i] / equity,
+            "weight": w,
         }
-        for i in members
+        for i, w in zip(members, weights_vals, strict=True)
     ]
     rebalance_sessions = {f.ts for f in result.fills}
 
@@ -232,12 +244,12 @@ def run(
         "strategy": {
             "name": strat.name,
             "warmup_bars": strat.warmup_bars,
-            "params": {"rebalance_days": rebalance_days, "allocation": allocation},
+            "params": {"rebalance_days": rebalance_days, "allocation": allocation_d},
         },
         "config": {
             "bars": bars,
-            "capital": capital,
-            "allocation": allocation,
+            "capital": capital_d,
+            "allocation": allocation_d,
             "rebalance_days": rebalance_days,
             "universe": UNIVERSE_KEY,
             "weighting": weighting or "equal",
@@ -251,7 +263,7 @@ def run(
             "final_cash": strat.ctx.cash().to_major(),
             "target_weight": target,
             "max_weight_deviation": (
-                max(abs(float(h["weight"]) - target) for h in holdings)
+                max((abs(w - target) for w in weights_vals), default=Decimal(0))
                 if target is not None
                 else None
             ),
@@ -264,7 +276,7 @@ def run(
 def _add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--bars", type=int, default=60, help="number of synthetic sessions")
     parser.add_argument("--rebalance-days", type=int, default=15, help="trading days between")
-    parser.add_argument("--allocation", type=float, default=ALLOCATION, help="fraction of equity")
+    parser.add_argument("--allocation", type=Decimal, default=ALLOCATION, help="fraction of equity")
     parser.add_argument(
         "--weighting", default=None, help="equal | inverse_vol | inverse_vol:<lookback>"
     )
@@ -275,9 +287,9 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
         "--initial-capital",
         "--capital",
         dest="capital",
-        type=float,
-        default=1_000_000.0,
-        help="Initial capital in INR / starting cash (default: 1000000.0)",
+        type=Decimal,
+        default=Decimal("1000000"),
+        help="Initial capital in INR / starting cash (default: 1000000)",
     )
 
 

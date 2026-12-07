@@ -42,7 +42,10 @@ def test_fills_only_once(example: ExampleModule) -> None:
     fills = cast(list[dict[str, object]], res["fills"])
     assert len(fills) == 1
     assert fills[0]["side"] == "buy"
-    assert fills[0]["quantity"] == 1.0 or Decimal(fills[0]["quantity"]) == Decimal("1")
+    qty = fills[0]["quantity"]
+    assert qty == 1.0 or (
+        isinstance(qty, Decimal | int | float | str) and Decimal(qty) == Decimal("1")
+    )
 
 
 def test_main_happy_path_returns_zero(

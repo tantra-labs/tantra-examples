@@ -41,6 +41,7 @@ from tantra.optimizer import (
     plot_pareto,
     sharpe_sortino_dd,
 )
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.output import print_data_source_banner
@@ -123,7 +124,8 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     cash, position = CAPITAL, Decimal(0)
     curve = [{"date": str(bars_list[0].ts), "value": cash, "cash": cash}]
     for fill in result.fills:
-        sign = Decimal(1) if fill.side.value == "buy" else Decimal(-1)
+        side_str = fill.side.value if isinstance(fill.side, OrderSide) else fill.side.code.lower()
+        sign = Decimal(1) if side_str == "buy" else Decimal(-1)
         fq, fpx = Decimal(fill.quantity), Decimal(fill.price)
         cash -= sign * fq * fpx
         position += sign * fq
@@ -151,16 +153,21 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     metrics = {k: float(v) for k, v in curve_metrics(metric_curve, CAPITAL).items()}
 
     # Count trades
-    n_trades = sum(1 for f in result.fills if f.side.value == "sell")
+    n_trades = sum(
+        1
+        for f in result.fills
+        if (f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()) == "sell"
+    )
 
     # Profit factor
     gross_profit = Decimal(0)
     gross_loss = Decimal(0)
     entry_price = None
     for f in result.fills:
-        if f.side.value == "buy":
+        side_str = f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()
+        if side_str == "buy":
             entry_price = Decimal(f.price)
-        elif f.side.value == "sell" and entry_price is not None:
+        elif side_str == "sell" and entry_price is not None:
             pnl = (Decimal(f.price) - Decimal(entry_price)) * Decimal(f.quantity)
             if pnl > 0:
                 gross_profit += pnl

@@ -50,6 +50,7 @@ from tantra.adapters.testing import FakeAdapter
 from tantra.base import Strategy
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
@@ -195,7 +196,7 @@ def _run_strategy(bars, capital: float, fast: int, slow: int, symbol: str) -> di
             {
                 "date": dt.datetime.fromtimestamp(f.ts / 1e9, tz=dt.UTC).date().isoformat(),
                 "symbol": f.instrument_id.symbol,
-                "side": f.side.value,
+                "side": f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower(),
                 "quantity": f.quantity,
                 "price": f.price,
             }

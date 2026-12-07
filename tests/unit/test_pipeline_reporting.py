@@ -149,10 +149,16 @@ def test_screener_report_on_real_data_matches_its_own_columns(
     closes += [300.0 - 2.0 * (i - 199) for i in range(200, 300)]
     add_series("AAA", closes=closes)
 
-    screener_args = dict(asof="2025-03-01", max_pe=20.0, max_pb=2.0, top=3, catalog_dir=catalog_dir)
-    plain = ValueScreener(**screener_args).run({})
+    plain = ValueScreener(
+        asof="2025-03-01", max_pe=20.0, max_pb=2.0, top=3, catalog_dir=catalog_dir
+    ).run({})
     rich = ValueScreener(
-        **screener_args, report=["market_cap", "dividend_yield_pct", "pe_ratio", "roce_pct"]
+        asof="2025-03-01",
+        max_pe=20.0,
+        max_pb=2.0,
+        top=3,
+        catalog_dir=catalog_dir,
+        report=["market_cap", "dividend_yield_pct", "pe_ratio", "roce_pct"],
     ).run({})
     assert rich["symbols"] == plain["symbols"] and rich["symbols"]
     for a, b in zip(plain["candidates"], rich["candidates"], strict=True):

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.instrument import InstrumentId
@@ -39,24 +40,37 @@ from tantra_examples.cli import add_out_arg, emit_json, make_parser
 
 __all__ = ["main", "run"]
 
+_ZERO = Decimal("0")
+
+
+def _d(val: Decimal | float | int | str) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
 
 def _synthetic_chain(
-    underlying: str, expiry: dt.date, spot: float = 24000.0, step: float = 50.0
+    underlying: str,
+    expiry: dt.date,
+    spot: Decimal | float = Decimal("24000"),
+    step: Decimal | float = Decimal("50"),
 ) -> OptionChain:
     """Create a synthetic option chain around ATM."""
     iid = InstrumentId(symbol=underlying, exchange="NSE")
     contracts = []
+    spot_d = _d(spot)
+    step_d = _d(step)
 
     # Generate strikes around spot
-    atm_strike = round(spot / step) * step
+    atm_strike = Decimal(round(spot_d / step_d)) * step_d
     for offset in range(-10, 11):
-        strike = atm_strike + offset * step
+        strike = atm_strike + Decimal(offset) * step_d
         for kind in (OptionKind.CALL, OptionKind.PUT):
             # Synthetic mid price: intrinsic + time value
-            intrinsic = max(0.0, (spot - strike) if kind == OptionKind.CALL else (strike - spot))
-            time_val = max(5.0, 100.0 - abs(offset) * 8.0)
+            intrinsic = max(
+                _ZERO, (spot_d - strike) if kind == OptionKind.CALL else (strike - spot_d)
+            )
+            time_val = max(Decimal("5"), Decimal("100") - Decimal(abs(offset) * 8))
             mid = intrinsic + time_val
-            iv = 0.15 + abs(offset) * 0.005  # smile
+            iv = Decimal("0.15") + Decimal(abs(offset)) * Decimal("0.005")  # smile
 
             contracts.append(
                 OptionContract(
@@ -65,45 +79,50 @@ def _synthetic_chain(
                     strike=strike,
                     kind=kind,
                     style=OptionStyle.EUROPEAN,
-                    bid=mid - 1.0,
-                    ask=mid + 1.0,
+                    bid=mid - Decimal("1"),
+                    ask=mid + Decimal("1"),
                     mid=mid,
                     iv=iv,
-                    open_interest=1000 + abs(offset) * 500,
-                    volume=500 + abs(offset) * 200,
+                    open_interest=Decimal(1000 + abs(offset) * 500),
+                    volume=Decimal(500 + abs(offset) * 200),
                 )
             )
 
-    return OptionChain(underlying=iid, expiry=expiry, spot=spot, contracts=contracts)
+    return OptionChain(underlying=iid, expiry=expiry, spot=spot_d, contracts=contracts)
 
 
-def _moneyness(kind: OptionKind, strike: float, spot: float) -> str:
+def _moneyness(kind: OptionKind, strike: Decimal, spot: Decimal | float) -> str:
+    spot_d = _d(spot)
+    lo = spot_d * Decimal("0.98")
+    hi = spot_d * Decimal("1.02")
     if kind == OptionKind.CALL:
-        if strike < spot * 0.98:
+        if strike < lo:
             return "ITM"
-        elif strike > spot * 1.02:
+        if strike > hi:
             return "OTM"
         return "ATM"
-    else:  # PUT
-        if strike > spot * 1.02:
-            return "ITM"
-        elif strike < spot * 0.98:
-            return "OTM"
-        return "ATM"
+    if strike > hi:
+        return "ITM"
+    if strike < lo:
+        return "OTM"
+    return "ATM"
 
 
 def run(
     underlying: str = "NIFTY",
     expiry: dt.date | None = None,
-    spot: float = 24000.0,
+    spot: Decimal | float = Decimal("24000"),
     filter_moneyness: str | None = None,
 ) -> dict[str, Any]:
     expiry = expiry or dt.date(2024, 12, 26)
-    chain = _synthetic_chain(underlying, expiry, spot)
+    spot_d = _d(spot)
+    chain = _synthetic_chain(underlying, expiry, spot_d)
 
     contracts = chain.contracts
     if filter_moneyness:
-        contracts = [c for c in contracts if _moneyness(c.kind, c.strike, spot) == filter_moneyness]
+        contracts = [
+            c for c in contracts if _moneyness(c.kind, c.strike, spot_d) == filter_moneyness
+        ]
 
     # Summary by strike
     strikes = sorted({c.strike for c in contracts})
@@ -116,9 +135,9 @@ def run(
         summary.append(
             {
                 "strike": strike,
-                "moneyness": _moneyness(OptionKind.CALL, strike, spot)
+                "moneyness": _moneyness(OptionKind.CALL, strike, spot_d)
                 if call
-                else _moneyness(OptionKind.PUT, strike, spot),
+                else _moneyness(OptionKind.PUT, strike, spot_d),
                 "call": {"mid": call.mid, "iv": call.iv, "oi": call.open_interest}
                 if call
                 else None,
@@ -127,7 +146,7 @@ def run(
         )
 
     return {
-        "config": {"underlying": underlying, "expiry": expiry.isoformat(), "spot": spot},
+        "config": {"underlying": underlying, "expiry": expiry.isoformat(), "spot": spot_d},
         "chain": {
             "underlying": chain.underlying.symbol,
             "expiry": chain.expiry.isoformat(),
@@ -143,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--underlying", type=str, default="NIFTY")
     parser.add_argument("--expiry", type=lambda s: dt.date.fromisoformat(s), default=None)
-    parser.add_argument("--spot", type=float, default=24000.0)
+    parser.add_argument("--spot", type=Decimal, default=Decimal("24000"))
     parser.add_argument("--filter-moneyness", type=str, choices=["ITM", "ATM", "OTM"], default=None)
     add_out_arg(parser)
     parser.add_argument(

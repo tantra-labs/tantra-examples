@@ -66,9 +66,13 @@ __all__ = ["main", "run"]
 DEFAULT_SYMBOLS = 10
 DEFAULT_BARS = 260
 DEFAULT_REBALANCE_DAYS = 20
-DEFAULT_CAPITAL = 1_000_000.0
+DEFAULT_CAPITAL = Decimal("1000000")
 VOL_LOOKBACK = 60
 HISTORY_LEN = VOL_LOOKBACK + 5
+
+
+def _d(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
 
 
 def _symbol_bars(
@@ -85,15 +89,16 @@ def _symbol_bars(
     price = base
     for day in sessions:
         price = max(price * (1.0 + drift + rng.gauss(0.0, vol)), 1.0)
+        p_d = Decimal(str(price))
         bars.append(
             Bar(
                 InstrumentId(symbol, "NSE"),
                 session_ts(day),
-                price,
-                price,
-                price,
-                price,
-                1e6,
+                p_d,
+                p_d,
+                p_d,
+                p_d,
+                Decimal("1000000"),
             )
         )
     return bars
@@ -122,10 +127,12 @@ def run(
     bars: int = DEFAULT_BARS,
     rebalance_days: int = DEFAULT_REBALANCE_DAYS,
     seed: int = 42,
-    capital: float = DEFAULT_CAPITAL,
-    allocation: float = 0.98,
+    capital: Decimal | float = DEFAULT_CAPITAL,
+    allocation: Decimal | float = Decimal("0.98"),
 ) -> dict[str, Any]:
     """Risk parity over ``symbols`` scrips via PortfolioStrategy + manual replay."""
+    capital_d = _d(capital)
+    allocation_d = _d(allocation)
     bar_list = _build_bars(symbols=symbols, bars=bars, seed=seed)
     instruments = [InstrumentId(f"SCRIP{i + 1:02d}", "NSE") for i in range(symbols)]
 
@@ -133,13 +140,13 @@ def run(
         universe=StaticUniverse(instruments),
         weighting=InverseVolatility(lookback=VOL_LOOKBACK),
         schedule=EveryNDays(rebalance_days),
-        allocation=allocation,
+        allocation=allocation_d,
         history_len=HISTORY_LEN,
         name="risk_parity",
     )
-    strat.bind(LedgerContext(cash=capital))
+    strat.bind(LedgerContext(cash=capital_d))
 
-    last_close: dict[InstrumentId, float] = {}
+    last_close: dict[InstrumentId, Decimal] = {}
     rebalance_sessions: set[int] = set()
     strat.on_start()
     for b in bar_list:
@@ -163,16 +170,19 @@ def run(
 
     positions = strat.ctx.positions()
     closes = {b.instrument_id: b.close for b in bar_list}  # final session wins
-    equity = strat.ctx.cash().to_major() + sum(q * closes[i] for i, q in positions.items())
-    target_weight = allocation / symbols
-    weights = []
+    equity = strat.ctx.cash().to_major() + sum(
+        (q * closes[i] for i, q in positions.items()),
+        Decimal("0"),
+    )
+    target_weight = float(allocation_d) / symbols
+    weights: list[dict[str, Any]] = []
     for i in instruments:
         w = (
             float(positions.get(i, Decimal(0)) * closes.get(i, Decimal(0)) / equity)
             if equity > 0
             else 0.0
         )
-        weights.append({"symbol": i.symbol, "quantity": positions.get(i, 0.0), "weight": w})
+        weights.append({"symbol": i.symbol, "quantity": positions.get(i, Decimal(0)), "weight": w})
 
     return {
         "strategy": {
@@ -183,15 +193,15 @@ def run(
                 "bars": bars,
                 "rebalance_days": rebalance_days,
                 "vol_lookback": VOL_LOOKBACK,
-                "allocation": allocation,
+                "allocation": allocation_d,
             },
         },
         "config": {
             "symbols": symbols,
             "bars": bars,
             "rebalance_days": rebalance_days,
-            "capital": capital,
-            "allocation": allocation,
+            "capital": capital_d,
+            "allocation": allocation_d,
             "seed": seed,
         },
         "summary": {
@@ -215,8 +225,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bars", type=int, default=DEFAULT_BARS)
     parser.add_argument("--rebalance-days", type=int, default=DEFAULT_REBALANCE_DAYS)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--capital", type=float, default=DEFAULT_CAPITAL)
-    parser.add_argument("--allocation", type=float, default=0.98)
+    parser.add_argument("--capital", type=Decimal, default=DEFAULT_CAPITAL)
+    parser.add_argument("--allocation", type=Decimal, default=Decimal("0.98"))
     add_out_arg(parser)
     args = parser.parse_args(argv)
 

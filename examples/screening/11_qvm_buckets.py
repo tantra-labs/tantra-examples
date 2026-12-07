@@ -71,7 +71,7 @@ def _infer_asof(db_path: Path) -> dt.date:
                     )
     finally:
         con.close()
-    return dt.date.today()
+    return dt.datetime.now(dt.UTC).date()
 
 
 def _load_inputs(db_path: Path, as_of_date: dt.date) -> list[QvmSnapshotInput]:

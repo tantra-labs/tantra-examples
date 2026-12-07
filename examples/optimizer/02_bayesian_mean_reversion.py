@@ -37,6 +37,7 @@ from typing import Any
 
 from tantra.base import Strategy
 from tantra.indicators import Rsi
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.output import print_data_source_banner
@@ -105,7 +106,8 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     cash, position = CAPITAL, Decimal(0)
     curve = [{"date": str(bars_list[0].ts), "value": cash, "cash": cash}]
     for fill in result.fills:
-        sign = Decimal(1) if fill.side.value == "buy" else Decimal(-1)
+        side_str = fill.side.value if isinstance(fill.side, OrderSide) else fill.side.code.lower()
+        sign = Decimal(1) if side_str == "buy" else Decimal(-1)
         fq, fpx = Decimal(fill.quantity), Decimal(fill.price)
         cash -= sign * fq * fpx
         position += sign * fq
@@ -130,7 +132,11 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     # float boundary: objective scoring expects float metrics
     metrics = {k: float(v) for k, v in curve_metrics(metric_curve, CAPITAL).items()}
 
-    n_trades = sum(1 for f in result.fills if f.side.value == "sell")
+    n_trades = sum(
+        1
+        for f in result.fills
+        if (f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()) == "sell"
+    )
 
     return {
         **params,

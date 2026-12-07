@@ -63,30 +63,40 @@ def fno_turnover(price: float | Decimal, quantity: float | Decimal) -> Decimal:
 # ---------------------------------------------------------------------------
 
 
+def _to_dec(val: Decimal | float | int) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
 @dataclass(frozen=True, slots=True)
 class GreekRiskBounds:
     """Per-step risk limits for an options position (Greek space)."""
 
-    max_net_delta: float = 0.25  # |net delta| beyond this triggers a delta hedge
-    max_gamma: float = 0.005  # |net gamma| beyond this is logged as a breach
-    max_vega: float = 0.50  # |net vega| beyond this is logged as a breach
+    max_net_delta: Decimal | float = Decimal("0.25")
+    max_gamma: Decimal | float = Decimal("0.005")
+    max_vega: Decimal | float = Decimal("0.50")
 
 
 def check_greek_bounds(
-    net_delta: float,
-    net_gamma: float,
-    net_vega: float,
+    net_delta: Decimal | float,
+    net_gamma: Decimal | float,
+    net_vega: Decimal | float,
     bounds: GreekRiskBounds | None = None,
 ) -> list[str]:
     """Return human-readable breach messages for the given Greeks (empty = OK)."""
     bounds = bounds or GreekRiskBounds()
     breaches: list[str] = []
-    if abs(net_delta) > bounds.max_net_delta:
-        breaches.append(f"net_delta {net_delta:+.4f} beyond bound {bounds.max_net_delta:+.4f}")
-    if abs(net_gamma) > bounds.max_gamma:
-        breaches.append(f"net_gamma {net_gamma:+.4f} beyond bound {bounds.max_gamma:+.4f}")
-    if abs(net_vega) > bounds.max_vega:
-        breaches.append(f"net_vega {net_vega:+.4f} beyond bound {bounds.max_vega:+.4f}")
+    d_delta = _to_dec(net_delta)
+    d_gamma = _to_dec(net_gamma)
+    d_vega = _to_dec(net_vega)
+    max_delta = _to_dec(bounds.max_net_delta)
+    max_gamma = _to_dec(bounds.max_gamma)
+    max_vega = _to_dec(bounds.max_vega)
+    if abs(d_delta) > max_delta:
+        breaches.append(f"net_delta {d_delta:+.4f} beyond bound {max_delta:+.4f}")
+    if abs(d_gamma) > max_gamma:
+        breaches.append(f"net_gamma {d_gamma:+.4f} beyond bound {max_gamma:+.4f}")
+    if abs(d_vega) > max_vega:
+        breaches.append(f"net_vega {d_vega:+.4f} beyond bound {max_vega:+.4f}")
     return breaches
 
 

@@ -38,7 +38,7 @@ import datetime as dt
 import math
 import sys
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 # ex 0001 closed: algo_analytics moved to the wheel surface
 from tantra.algo_analytics.folds import Window, plan_folds
@@ -51,6 +51,7 @@ from tantra.algo_analytics.walk_forward import (
 )
 from tantra.base import Strategy
 from tantra.indicators import Sma
+from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
@@ -102,7 +103,8 @@ def _evaluate_replay(bars_list: list, strategy: Strategy) -> FoldStats:
     position = 0.0
     curve = [{"value": cash, "cash": cash, "date": str(bars_list[0].ts)}]
     for fill in result.fills:
-        sign = 1.0 if fill.side.value == "buy" else -1.0
+        side_str = fill.side.value if isinstance(fill.side, OrderSide) else fill.side.code.lower()
+        sign = 1.0 if side_str == "buy" else -1.0
         fq, fpx = float(fill.quantity), float(fill.price)
         notional = sign * fq * fpx
         cash -= notional
@@ -129,7 +131,11 @@ def _evaluate_replay(bars_list: list, strategy: Strategy) -> FoldStats:
     metrics = {k: float(v) for k, v in curve_metrics(metric_curve, 100_000.0).items()}
 
     n_fills = len(result.fills)
-    n_trades = sum(1 for f in result.fills if f.side.value == "sell")
+    n_trades = sum(
+        1
+        for f in result.fills
+        if (f.side.value if isinstance(f.side, OrderSide) else f.side.code.lower()) == "sell"
+    )
 
     return FoldStats(
         sharpe=metrics["sharpe"],
@@ -254,7 +260,7 @@ def run(
     else:
         # Use real data via tantra.algo_analytics.walk_forward
         result = walk_forward(
-            strategy,
+            cast(Any, strategy),
             symbol=symbol,
             exchange=exchange,
             start=start,

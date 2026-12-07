@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal as D
 
 import pytest
 from tantra.bar import Bar
@@ -45,9 +46,9 @@ def test_bucket_start_puts_weeks_on_monday():
 
 def test_aggregate_takes_open_first_close_last_and_sums_volume():
     one_minute = [
-        Bar(A, ts(2026, 6, 3, 10, 15), 100.0, 105.0, 99.0, 104.0, 10.0),
-        Bar(A, ts(2026, 6, 3, 10, 16), 104.0, 108.0, 103.0, 106.0, 20.0),
-        Bar(A, ts(2026, 6, 3, 10, 17), 106.0, 107.0, 95.0, 96.0, 30.0),
+        Bar(A, ts(2026, 6, 3, 10, 15), D("100"), D("105"), D("99"), D("104"), D("10")),
+        Bar(A, ts(2026, 6, 3, 10, 16), D("104"), D("108"), D("103"), D("106"), D("20")),
+        Bar(A, ts(2026, 6, 3, 10, 17), D("106"), D("107"), D("95"), D("96"), D("30")),
     ]
     (five_minute,) = aggregate(one_minute, "5m")
     assert five_minute.instrument_id == A
@@ -62,8 +63,8 @@ def test_aggregate_takes_open_first_close_last_and_sums_volume():
 
 
 def test_aggregate_splits_on_the_boundary_not_before_it():
-    last_of_bucket = Bar(A, ts(2026, 6, 3, 10, 19), 1.0, 1.0, 1.0, 1.0, 1.0)
-    first_of_next = Bar(A, ts(2026, 6, 3, 10, 20), 2.0, 2.0, 2.0, 2.0, 1.0)
+    last_of_bucket = Bar(A, ts(2026, 6, 3, 10, 19), D("1"), D("1"), D("1"), D("1"), D("1"))
+    first_of_next = Bar(A, ts(2026, 6, 3, 10, 20), D("2"), D("2"), D("2"), D("2"), D("1"))
     buckets = aggregate([last_of_bucket, first_of_next], "5m")
     assert [b.ts for b in buckets] == [ts(2026, 6, 3, 10, 19), ts(2026, 6, 3, 10, 20)]
 
@@ -82,8 +83,8 @@ def test_daily_bars_to_weeks_span_the_boundary_once():
 
 def test_instruments_never_merge():
     bars = [
-        Bar(A, ts(2026, 6, 3, 10, 15), 1.0, 1.0, 1.0, 1.0, 1.0),
-        Bar(B, ts(2026, 6, 3, 10, 15), 2.0, 2.0, 2.0, 2.0, 1.0),
+        Bar(A, ts(2026, 6, 3, 10, 15), D("1"), D("1"), D("1"), D("1"), D("1")),
+        Bar(B, ts(2026, 6, 3, 10, 15), D("2"), D("2"), D("2"), D("2"), D("1")),
     ]
     out = aggregate(bars, "5m")
     assert [b.instrument_id for b in out] == [A, B]

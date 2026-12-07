@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ def _load(name: str):
 def test_open_position_is_marked_at_each_bar_close() -> None:
     days = weekdays(dt.date(2026, 1, 5), 4)
     bars = [bar("RELIANCE", d, p) for d, p in zip(days, [100.0, 100.0, 110.0, 90.0], strict=True)]
-    fills = [Trade(IID, OrderSide.BUY, 2, 100.0, bars[1].ts)]
+    fills = [Trade(IID, OrderSide.BUY, Decimal("2"), Decimal("100.0"), bars[1].ts)]
     curve = fills_equity_curve(1_000.0, fills, bars)
     # start, bar0 flat cash, bar1 buy 2 @100 then close 100, bar2 close 110, bar3 close 90
     assert curve == pytest.approx([1_000.0, 1_000.0, 1_000.0, 1_020.0, 980.0])

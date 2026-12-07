@@ -390,9 +390,11 @@ def render_backtest_table(
 
     panel_lines = [
         f"[bold]In-Sample Screening Date :[/bold] [cyan]{asof_date}[/cyan]",
-        f"[bold]Out-of-Sample Test Window:[/bold] [yellow]{asof_date}[/yellow] to "
-        f"[yellow]{end_date}[/yellow] ({window_months} "
-        f"months)",
+        (
+            f"[bold]Out-of-Sample Test Window:[/bold] [yellow]{asof_date}[/yellow] to "
+            f"[yellow]{end_date}[/yellow] ({window_months} "
+            f"months)"
+        ),
         f"[bold]Capital Allocation Model :[/bold] [cyan]{alloc_desc}[/cyan]",
     ]
     if init_capital > 0:
@@ -414,23 +416,33 @@ def render_backtest_table(
         )
     panel_lines.extend(
         [
-            f"[bold]Total Capital Invested   :[/bold] "
-            f"[bold]₹{summary['total_invested']:,.2f}[/bold] (₹{init_capital:,.0f} initial + "
-            f"{window_months} × ₹{port_sip:,.0f} "  # noqa: RUF001 - ported display text
-            f"SIP)",
-            f"[bold]Terminal Portfolio Value :[/bold] [bold "
-            f"green]₹{summary['total_value']:,.2f}[/bold "
-            f"green]",
-            f"[bold]Total Net Profit         :[/bold] [bold "
-            f"green]₹{summary['total_profit']:+,.2f}[/bold green] "
-            f"([green]{p_profit_pct:+.1f}%[/green])",
-            f"[bold]Overall Portfolio Mult   :[/bold] [bold "
-            f"yellow]{summary['portfolio_multiple']:.2f}x[/bold "
-            f"yellow]",
+            (
+                f"[bold]Total Capital Invested   :[/bold] "
+                f"[bold]₹{summary['total_invested']:,.2f}[/bold] (₹{init_capital:,.0f} initial + "
+                f"{window_months} × ₹{port_sip:,.0f} "  # noqa: RUF001 - ported display text
+                f"SIP)"
+            ),
+            (
+                f"[bold]Terminal Portfolio Value :[/bold] [bold "
+                f"green]₹{summary['total_value']:,.2f}[/bold "
+                f"green]"
+            ),
+            (
+                f"[bold]Total Net Profit         :[/bold] [bold "
+                f"green]₹{summary['total_profit']:+,.2f}[/bold green] "
+                f"([green]{p_profit_pct:+.1f}%[/green])"
+            ),
+            (
+                f"[bold]Overall Portfolio Mult   :[/bold] [bold "
+                f"yellow]{summary['portfolio_multiple']:.2f}x[/bold "
+                f"yellow]"
+            ),
             f"[bold]Portfolio Annual XIRR    :[/bold] [bold magenta]{p_xirr_str}[/bold magenta]",
-            f"[bold]Multibagger Confirmation :[/bold] [bold green]{conf_rate} "
-            f"confirmed as >=2x/3x multibaggers![/bold "
-            f"green]",
+            (
+                f"[bold]Multibagger Confirmation :[/bold] [bold green]{conf_rate} "
+                f"confirmed as >=2x/3x multibaggers![/bold "
+                f"green]"
+            ),
         ]
     )
 

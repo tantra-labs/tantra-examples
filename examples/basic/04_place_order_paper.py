@@ -53,7 +53,7 @@ from tantra.adapters import (
 )
 from tantra.adapters.testing import FakeAdapter
 from tantra.instrument import InstrumentId
-from tantra.order import OrderIntent
+from tantra.order import OrderIntent, OrderSide
 from tantra.trade import Trade
 
 from tantra_examples.cli import require_paper_adapter
@@ -98,7 +98,7 @@ def serialize_trade(trade: Trade) -> dict[str, Any]:
             "symbol": trade.instrument_id.symbol,
             "exchange": trade.instrument_id.exchange,
         },
-        "side": trade.side.value,
+        "side": trade.side.value if isinstance(trade.side, OrderSide) else trade.side.code.lower(),
         "quantity": trade.quantity,
         "price": trade.price,
     }

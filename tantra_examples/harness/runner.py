@@ -59,7 +59,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 import tantra
 from tantra.bar import Bar
@@ -88,7 +88,10 @@ import tantra_examples.harness.log as _tantra_log  # noqa: F401 — triggers aut
 
 if TYPE_CHECKING:
     from tantra.funding import CashFlow
-    from tantra.risk import RiskLimits, RiskStage, TradingState
+    from tantra.risk import RiskLimits
+
+    TradingState: TypeAlias = Any
+    RiskStage: TypeAlias = Any
 
 __all__ = [
     "ExecutionPort",
