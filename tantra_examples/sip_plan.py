@@ -151,7 +151,7 @@ def ensure_instrument_data(
         # `tantra.cli.data` module (an upstream tantra-tamashii gap, not fixable here).
         svc = DataService(
             store=store,
-            providers=[nse_prov, yf_prov],  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
+            providers=[nse_prov, yf_prov],  # pyright: ignore[reportArgumentType]
         )
 
         plan = svc.plan([inst], timeframe, interval)
