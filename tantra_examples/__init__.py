@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from tantra.ai.llm.provider import ScriptedFakeLlm
 
-from tantra_examples._compat import TANTRA_AVAILABLE, VYAAPAAR_AVAILABLE
+from tantra_examples._compat import TANTRA_AVAILABLE
 from tantra_examples.backtest import Backtest, BacktestResult
 from tantra_examples.data import Bar, SampleInstruments, synthetic_bars, trending_bars
 from tantra_examples.metrics import PerformanceMetrics, Trade, compute_metrics
@@ -22,7 +22,6 @@ __all__ = [
     "RSI",
     "SMA",
     "TANTRA_AVAILABLE",
-    "VYAAPAAR_AVAILABLE",
     "Backtest",
     "BacktestResult",
     "Bar",

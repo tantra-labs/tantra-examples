@@ -2,7 +2,7 @@
 
 Synthetic, deterministic daily bars for the Alpha-30 universe are written to a
 temporary Parquet store; no network and no real market data. Needs the sibling
-``tantra-strategies`` checkout (or ``$VYAAPAAR_STRATEGIES_DIR``) for the strategy.
+``tantra-strategies`` checkout (or ``$TANTRA_STRATEGIES_DIR``) for the strategy.
 """
 
 from __future__ import annotations

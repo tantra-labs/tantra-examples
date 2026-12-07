@@ -141,8 +141,8 @@ def test_catalog_dir_override_reaches_steps(chain_file: Path, tmp_path: Path) ->
 def test_missing_catalog_is_a_clear_error(
     chain_file: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("VYAAPAAR_STRATEGIES_DIR", str(tmp_path))
-    with pytest.raises(CatalogError, match="VYAAPAAR_STRATEGIES_DIR"):
+    monkeypatch.setenv("TANTRA_STRATEGIES_DIR", str(tmp_path))
+    with pytest.raises(CatalogError, match="TANTRA_STRATEGIES_DIR"):
         validate(load_chain(chain_file))
 
 

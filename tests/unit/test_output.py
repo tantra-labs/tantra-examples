@@ -1,7 +1,7 @@
 """tantra_examples.output: example-oriented presets over tantra.display.
 
 Fixed width, no colour, synthetic data. Snapshot: tests/snapshots/output_report.txt
-(rewrite with VYAAPAAR_BLESS=1 after an intended layout change).
+(rewrite with TANTRA_BLESS=1 after an intended layout change).
 """
 
 from __future__ import annotations
@@ -225,7 +225,7 @@ def test_full_report_matches_snapshot() -> None:
     text = _text(o)
     assert "\x1b[" not in text and all(len(ln) <= 78 for ln in text.splitlines())
     path = SNAP / "output_report.txt"
-    if os.environ.get("VYAAPAAR_BLESS") == "1":
+    if os.environ.get("TANTRA_BLESS") == "1":
         path.write_text(text, encoding="utf-8")
     assert path.read_text(encoding="utf-8") == text
 

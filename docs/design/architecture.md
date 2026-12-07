@@ -29,7 +29,7 @@ The public package is what every example imports. It has four layers:
 
 | Layer | Paths | Role |
 |---|---|---|
-| Public API | `__init__.py`, `_compat.py` | Re-exports `Backtest`, `Bar`, `RSI`, `SMA`, `Trade`, `PerformanceMetrics`, `compute_metrics`, `synthetic_bars`, `trending_bars`, `walk_forward_*`; `VYAAPAAR_AVAILABLE` + exact-`Decimal` fallback (`_compat`) |
+| Public API | `__init__.py`, `_compat.py` | Re-exports `Backtest`, `Bar`, `RSI`, `SMA`, `Trade`, `PerformanceMetrics`, `compute_metrics`, `synthetic_bars`, `trending_bars`, `walk_forward_*`; `TANTRA_AVAILABLE` + exact-`Decimal` fallback (`_compat`) |
 | Fresh learning-path world | `data.py`, `sdk.py`, `metrics.py`, `backtest.py` (fresh `Backtest`), `walkforward.py` | Deterministic **exact-`Decimal`** bar generation, streaming SMA/RSI, performance metrics, a signal-function backtester, and walk-forward windows |
 | Ported harness helpers | `base.py`, `artifact.py`, `bars.py`, `output.py`, `display_style.py`, `jsonable.py`, `cli.py`, `screener_cli.py`, `catalog.py`, `settlement.py`, `sip*.py`, `replay_report.py`, `synthetic.py`, `universe_lists.py` | CLI plumbing (`TantraExample` base), OHLC aggregation, print/stream formatting, deterministic JSON, strategy-catalog loading, settlement resolution, SIP engine, replay reporting |
 | Harness & engines | `harness/` (app harness; renamed from `_kernel`, plan 0003), `pipeline/`, `screening/`, `ewr/`, `options/`, `optimizer/`, `ai_replay/` | Application-layer example harness (the kernel-verbatim mirror was dismantled with gaps 0002–0008), composable pipeline DSL, point-in-time screeners, equal-weight rebalancer, options microstructure, optimizer/analytics engines, AI-replay journal |
@@ -102,7 +102,7 @@ to pure `decimal.Decimal` when the `tantra` wheel is absent.
 | `artifact.py` | `bars_digest` (deterministic SHA-256 over bars), `resolve_window`, `write_json_report`. |
 | `bars.py` | OHLC aggregation/bucketing to higher timeframes (`aggregate`, `bucket_start`, `timeframe_seconds`); UTC buckets, `ts` = first bar in bucket. |
 | `catalog.py` | `load_named` / `strategies_catalog_dir` / `load_catalog_tool` — resolves the `tantra-strategies` catalog (via `tantra_examples.harness.loader`) without fragile sibling paths. |
-| `cli.py` | `make_parser`, `add_out_arg`, `emit_json`, `run_example`, and the `VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS` paper-only guard (`require_paper_adapter`). |
+| `cli.py` | `make_parser`, `add_out_arg`, `emit_json`, `run_example`, and delegates live-order gating to `tantra_adapters` (`allow_live` / `TANTRA_ALLOW_LIVE_PYTHON_ORDERS`). |
 | `screener_cli.py` | `ScreenerCLIExample` — stream-friendly screener CLI base (`table/json/csv/symbols/plain` formats) composable in Unix pipes. |
 | `output.py` / `display_style.py` | One place every example prints through: `add_output_args`/`resolve_output`, table/JSON/CSV/plain renderers, Indian-money formatting (best-effort `tantra.utils.format` try-import). |
 | `jsonable.py` | Deterministic JSON image of domain values (enums by value, sets sorted, ISO dates). |
@@ -114,7 +114,7 @@ to pure `decimal.Decimal` when the `tantra` wheel is absent.
 | `amfi.py` | AMFI `NAVAll.txt` parser (`parse_navall`, `nav_bars`, `NavRow`, `NavSkip`) — gap 0003 stand-in. |
 | `bhavcopy.py` | NSE EOD bhavcopy dialect-sniffing parser (UDiFF / Sec Bhavdata / legacy) — gap 0003 stand-in. |
 | `fake_llm.py` / `decision_guard.py` | `LlmPort` + `ScriptedFakeLlm` (deterministic scripted LLM), and the fail-closed reduce-only guard wrapping the mirrored kernel LLM-decision core. |
-| `_compat.py` | Optional `tantra` wheel import + `Decimal` fallback (`D`), `VYAAPAAR_AVAILABLE`. |
+| `_compat.py` | Optional `tantra` wheel import + `Decimal` fallback (`D`), `TANTRA_AVAILABLE`. |
 
 ### Subpackages
 

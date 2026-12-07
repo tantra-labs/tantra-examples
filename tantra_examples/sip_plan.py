@@ -149,7 +149,10 @@ def ensure_instrument_data(
         # doesn't satisfy MarketDataProvider; a bad fetch from it is swallowed by the
         # except Exception below. Matches the same provider pairing in tantra's own
         # `tantra.cli.data` module (an upstream tantra-tamashii gap, not fixable here).
-        svc = DataService(store=store, providers=[nse_prov, yf_prov])  # pyright: ignore[reportArgumentType]
+        svc = DataService(
+            store=store,
+            providers=[nse_prov, yf_prov],  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
+        )
 
         plan = svc.plan([inst], timeframe, interval)
         gaps = plan.gaps_by_instrument.get(inst, [])

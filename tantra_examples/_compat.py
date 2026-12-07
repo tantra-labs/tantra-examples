@@ -20,5 +20,4 @@ except ImportError:  # pragma: no cover
     TantraDecimal = Decimal
     TANTRA_AVAILABLE = False
 
-VYAAPAAR_AVAILABLE = TANTRA_AVAILABLE
 D = Decimal

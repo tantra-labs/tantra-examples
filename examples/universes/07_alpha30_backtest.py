@@ -118,7 +118,7 @@ class Alpha30BacktestExample(TantraExample):
             "--strategies-dir",
             type=Path,
             default=None,
-            help="tantra-strategies checkout (default: $VYAAPAAR_STRATEGIES_DIR, then sibling)",
+            help="tantra-strategies checkout (default: $TANTRA_STRATEGIES_DIR, then sibling)",
         )
         parser.add_argument(
             "--settlement-days",

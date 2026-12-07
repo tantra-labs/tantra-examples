@@ -26,7 +26,7 @@ real connectivity.
 Every numbered script in this directory has a `Pitfalls::` section in its module docstring (enforced
 by `tests/unit/test_pitfalls_sections.py`): the traps specific to what that script does, such as
 credentials and expiring tokens, paper versus live sessions (the order scripts now refuse a real
-broker unless VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS=1), instrument-master staleness and lot and tick
+broker unless allow_live=True / TANTRA_ALLOW_LIVE_PYTHON_ORDERS=1), instrument-master staleness and lot and tick
 rounding, subscription limits and reconnection, order idempotency and cancel and fill races, and
 positions versus holdings and product types. Read it before trusting a number. For the general
 treatment see

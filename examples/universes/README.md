@@ -160,7 +160,7 @@ rebalancer specifically for Alpha 30 without duplicating strategy code.
 `EqualWeightRebalance`; Alpha 30 is its `universe` param):
 
 - Strategy loaded from `tantra-strategies` by registry name
-  (`--strategies-dir`, `$VYAAPAAR_STRATEGIES_DIR`, or the sibling checkout).
+  (`--strategies-dir`, `$TANTRA_STRATEGIES_DIR`, or the sibling checkout).
 - Universe resolved once from the universe the strategy trades; members with
   no bars in the test window are reported (`--require-full-coverage` fails).
 - Orders fill at the **next session's open**, sells before buys, NSE delivery

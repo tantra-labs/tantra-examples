@@ -5,7 +5,7 @@ installed package. Strategies are found through its ``registry.json`` (the top-l
 index, then per-strategy ``registry.json`` files) rather than hardcoded paths.
 
 Catalog location (:func:`find_catalog`), first match wins and nothing depends on the
-working directory: an explicit path, ``$VYAAPAAR_STRATEGIES_DIR``, then (only when the
+working directory: an explicit path, ``$TANTRA_STRATEGIES_DIR``, then (only when the
 caller passes ``search_from``) a ``tantra-strategies`` directory beside ``search_from``
 or one of its parents.
 """
@@ -48,7 +48,7 @@ __all__ = [
     "resolve_strategy_version",
 ]
 
-CATALOG_ENV = "VYAAPAAR_STRATEGIES_DIR"
+CATALOG_ENV = "TANTRA_STRATEGIES_DIR"
 CATALOG_DIRNAME = "tantra-strategies"
 
 

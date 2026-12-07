@@ -1,7 +1,7 @@
 """Integration: ``screening/chains/quality_value.toml`` and ``screening/06_run_chain.py``.
 
 Uses the same offline catalog and fundamentals store as the other pipeline tests; needs the
-tantra-strategies checkout (or ``$VYAAPAAR_STRATEGIES_DIR``) for chain validation and skips
+tantra-strategies checkout (or ``$TANTRA_STRATEGIES_DIR``) for chain validation and skips
 without it.
 """
 

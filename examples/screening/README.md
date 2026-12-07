@@ -344,7 +344,7 @@ python examples/screening/06_run_chain.py --chain examples/screening/chains/fund
 ```
 
 Before running, the chain is checked by tantra-strategies' `tools/validate_chain.py` (found via
-`$VYAAPAAR_STRATEGIES_DIR` or the sibling `tantra-strategies` checkout): shapes and columns must
+`$TANTRA_STRATEGIES_DIR` or the sibling `tantra-strategies` checkout): shapes and columns must
 chain, kinds must run in order, `with` values must respect each param's type and bounds, and
 `report` columns must be among the step's `emits.reportable`.
 

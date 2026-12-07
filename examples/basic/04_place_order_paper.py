@@ -7,7 +7,8 @@ limit buy rests and is then cancelled, and an oversized buy comes back as a *rep
 exception. It closes on the order and trade books and the funds snapshot, so the whole
 account view is visible in one run. Adapter mechanics only - no trading strategy; the
 default adapter is deterministic and offline, so it runs anywhere. Any other adapter would
-send real orders, so it is refused unless ``VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS=1`` is set.
+send real orders, so the adapter-side gate refuses order placement unless ``allow_live=True``
+(``--allow-live``) or ``TANTRA_ALLOW_LIVE_PYTHON_ORDERS=1`` is set.
 
 Run::
 
@@ -18,9 +19,9 @@ Run::
 Pitfalls::
 
     - Real orders: nothing about the order sequence is paper except the fake adapter. With
-      VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS=1 and a real broker it places a market buy, a
-      limit buy and an oversized buy for real money; without the opt-in any adapter but
-      fake is refused.
+      ``allow_live=True`` (or ``TANTRA_ALLOW_LIVE_PYTHON_ORDERS=1``) and a real broker it places
+      a market buy, a limit buy and an oversized buy for real money; without the opt-in the
+      adapter gate fails closed.
     - Idempotency defence: the repeat with the same client_order_id returns the same report and adds
       no order or trade. Real brokers dedupe only within their own window or day, and a fixed id
       such as "reliance-buy" collides on the next run. Make ids unique per intent, and after a
@@ -51,12 +52,11 @@ from tantra.adapters import (
     register_adapter,
     resolve_execution_adapter,
 )
+from tantra.adapters.errors import AdapterError
 from tantra.adapters.testing import FakeAdapter
 from tantra.instrument import InstrumentId
-from tantra.order import OrderIntent, OrderSide
+from tantra.order import OrderIntent
 from tantra.trade import Trade
-
-from tantra_examples.cli import require_paper_adapter
 
 # Ensure reference fake is registered for testing and offline development
 if "fake" not in available_adapters():
@@ -98,7 +98,7 @@ def serialize_trade(trade: Trade) -> dict[str, Any]:
             "symbol": trade.instrument_id.symbol,
             "exchange": trade.instrument_id.exchange,
         },
-        "side": trade.side.value if isinstance(trade.side, OrderSide) else trade.side.code.lower(),
+        "side": trade.side.value,
         "quantity": trade.quantity,
         "price": trade.price,
     }
@@ -180,10 +180,17 @@ async def _run_async(adapter: str = "fake", **config: Any) -> dict[str, Any]:
         await inst.disconnect()
 
 
-def run(adapter: str = "fake", **config: Any) -> dict[str, Any]:
+def run(
+    adapter: str = "fake",
+    *,
+    allow_live: bool | None = None,
+    **config: Any,
+) -> dict[str, Any]:
     """Execute a paper order sequence and return the intents, reports, and books."""
-    require_paper_adapter(adapter)
-    return asyncio.run(_run_async(adapter, **config))
+    cfg = dict(config)
+    if adapter != "fake":
+        cfg.setdefault("allow_live", allow_live)
+    return asyncio.run(_run_async(adapter, **cfg))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -196,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Adapter name (default: fake)",
     )
     parser.add_argument(
+        "--allow-live",
+        action="store_true",
+        default=None,
+        help="Explicitly allow live order placement on a non-fake adapter",
+    )
+    parser.add_argument(
         "--out",
         default=None,
         help="Optional path to write the JSON result to.",
@@ -203,8 +216,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
-        result = run(adapter=args.adapter)
-    except ValueError as err:
+        result = run(adapter=args.adapter, allow_live=args.allow_live)
+    except (AdapterError, ValueError) as err:
         sys.exit(str(err))
 
     text = json.dumps(result, indent=2, default=str) + "\n"

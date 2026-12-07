@@ -15,7 +15,7 @@ def load_named(
 
 
 def strategies_catalog_dir() -> Path:
-    """The tantra-strategies checkout: ``$VYAAPAAR_STRATEGIES_DIR``, else the sibling checkout.
+    """The tantra-strategies checkout: ``$TANTRA_STRATEGIES_DIR``, else the sibling checkout.
 
     Raises ``tantra.strategies.loader.CatalogError`` saying how to point at one when absent.
     """

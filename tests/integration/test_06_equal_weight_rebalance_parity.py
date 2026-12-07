@@ -2,7 +2,7 @@
 
 Both strategies replay the same synthetic bars (no network, no Parquet store); the
 catalog one (``portfolio/rebalancing/equal_weight``) is read from the sibling
-``tantra-strategies`` checkout (or ``$VYAAPAAR_STRATEGIES_DIR``) and the test is skipped
+``tantra-strategies`` checkout (or ``$TANTRA_STRATEGIES_DIR``) and the test is skipped
 when it is not available.
 """
 

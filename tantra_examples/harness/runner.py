@@ -84,7 +84,7 @@ from tantra.risk import OrderRejected, RiskRefusal, RiskRefused, check_state
 from tantra.tick import QuoteTick, TradeTick
 from tantra.trade import Trade
 
-import tantra_examples.harness.log as _tantra_log  # noqa: F401 — triggers auto-init from VYAAPAAR_LOG_EVENTS
+import tantra_examples.harness.log as _tantra_log  # noqa: F401 — triggers auto-init from TANTRA_LOG_EVENTS
 
 if TYPE_CHECKING:
     from tantra.funding import CashFlow

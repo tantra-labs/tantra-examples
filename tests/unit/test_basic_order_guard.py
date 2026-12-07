@@ -1,4 +1,4 @@
-"""tests/unit/test_basic_order_guard.py: order-placing basics refuse real brokers by default."""
+"""tests/unit/test_basic_order_guard.py: basics defer live gating to tantra-adapters."""
 
 from __future__ import annotations
 
@@ -6,10 +6,9 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-from tantra.adapters.errors import AdapterNotFound
+from tantra.adapters.errors import AdapterError, AdapterNotFound
 from tantra.instrument import InstrumentId
-
-from tantra_examples.cli import ALLOW_LIVE_ORDERS_ENV, require_paper_adapter
+from tantra_adapters.common.live_gate import ALLOW_LIVE_ENV, LiveOrdersDisabled
 
 ROOT = Path(__file__).resolve().parents[2] / "examples"
 
@@ -22,33 +21,40 @@ def _load(name: str):
     return module
 
 
-def test_fake_is_always_allowed(monkeypatch) -> None:
-    monkeypatch.delenv(ALLOW_LIVE_ORDERS_ENV, raising=False)
-    require_paper_adapter("fake")
-
-
-def test_a_real_broker_is_refused_without_the_opt_in(monkeypatch) -> None:
-    monkeypatch.delenv(ALLOW_LIVE_ORDERS_ENV, raising=False)
-    with pytest.raises(ValueError, match=ALLOW_LIVE_ORDERS_ENV):
-        require_paper_adapter("dhan")
-
-
-def test_the_opt_in_allows_it(monkeypatch) -> None:
-    monkeypatch.setenv(ALLOW_LIVE_ORDERS_ENV, "1")
-    require_paper_adapter("dhan")
+def test_fake_always_runs_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ALLOW_LIVE_ENV, raising=False)
+    for name in ("04_place_order_paper", "05_check_positions"):
+        out = _load(name).run("fake")
+        assert out["adapter"] == "fake"
 
 
 @pytest.mark.parametrize("name", ["04_place_order_paper", "05_check_positions"])
-def test_scripts_refuse_before_resolving_the_adapter(name, monkeypatch) -> None:
-    monkeypatch.delenv(ALLOW_LIVE_ORDERS_ENV, raising=False)
+def test_real_broker_fails_closed_at_adapter_gate(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ALLOW_LIVE_ENV, raising=False)
     mod = _load(name)
-    with pytest.raises(ValueError, match=ALLOW_LIVE_ORDERS_ENV):
-        mod.run("not-a-registered-broker")
+    with pytest.raises(AdapterError, match=ALLOW_LIVE_ENV) as exc_info:
+        mod.run("dhan")
+    assert isinstance(exc_info.value.__cause__, LiveOrdersDisabled)
 
 
 @pytest.mark.parametrize("name", ["04_place_order_paper", "05_check_positions"])
-def test_with_the_opt_in_the_normal_adapter_lookup_runs(name, monkeypatch) -> None:
-    monkeypatch.setenv(ALLOW_LIVE_ORDERS_ENV, "1")
+def test_explicit_allow_live_false_overrides_env_opt_in(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ALLOW_LIVE_ENV, "1")
+    mod = _load(name)
+    with pytest.raises(AdapterError, match=ALLOW_LIVE_ENV) as exc_info:
+        mod.run("dhan", allow_live=False)
+    assert isinstance(exc_info.value.__cause__, LiveOrdersDisabled)
+
+
+@pytest.mark.parametrize("name", ["04_place_order_paper", "05_check_positions"])
+def test_unknown_adapter_resolves_through_registry(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ALLOW_LIVE_ENV, raising=False)
     mod = _load(name)
     with pytest.raises(AdapterNotFound):
         mod.run("not-a-registered-broker")

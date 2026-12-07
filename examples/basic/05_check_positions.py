@@ -8,9 +8,9 @@ position is omitted from ``positions()``. I/O is gated by capabilities, so
 ``Capability.HOLDINGS`` is checked against ``adapter.capabilities().features`` first and
 reported as unsupported when the adapter does not declare it, instead of letting the call
 fail. The default adapter is ``fake``: deterministic and offline, so the example runs
-anywhere. The round trip places real orders on any other adapter, so a real broker
-(``--adapter dhan --config client_id=... --config access_token=...``) is refused unless
-``VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS=1`` is set.
+anywhere. The round trip places real orders on any other adapter, so the adapter-side gate
+refuses order mutation on a real broker unless ``allow_live=True`` (``--allow-live``) or
+``TANTRA_ALLOW_LIVE_PYTHON_ORDERS=1`` is set.
 
 The result is JSON-serialisable and deterministic: ``adapter``, ``position_after_buy`` (the
 position the buy opened), ``positions`` (the non-flat book after the round trips, each row
@@ -38,9 +38,9 @@ Pitfalls::
       books the bid-ask spread but not brokerage, STT or other charges, and the average price is the
       broker's convention. The position after the buy is looked up by instrument, since a real
       account holds other things.
-    - Real orders: the round trip places and sells shares. Any adapter but fake needs
-      VYAAPAAR_EXAMPLES_ALLOW_LIVE_ORDERS=1, and funds and trades reflect the whole
-      account, not only this run.
+    - Real orders: the round trip places and sells shares. Any adapter but fake fails closed unless
+      ``allow_live=True`` or ``TANTRA_ALLOW_LIVE_PYTHON_ORDERS=1`` is set, and funds and trades
+      reflect the whole account, not only this run.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ import sys
 from typing import Any
 
 from tantra.adapters.capabilities import Capability
-from tantra.adapters.errors import AdapterNotFound
+from tantra.adapters.errors import AdapterError, AdapterNotFound
 from tantra.adapters.models import Product
 from tantra.adapters.registry import default_registry
 from tantra.adapters.testing import FakeAdapter
@@ -58,7 +58,7 @@ from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent
 from tantra.position import Position
 
-from tantra_examples.cli import add_out_arg, emit_json, make_parser, require_paper_adapter
+from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
 
 #: The two instruments the fake adapter serves; a real run picks its own.
@@ -101,7 +101,7 @@ async def _holdings(adapter: Any) -> dict[str, Any]:
     return {"supported": True, "holdings": jsonable(await adapter.holdings())}
 
 
-async def _check(adapter_name: str, config: dict[str, str]) -> dict[str, Any]:
+async def _check(adapter_name: str, config: dict[str, Any]) -> dict[str, Any]:
     adapter = _registry().create_full(adapter_name, **config)
     await adapter.connect()
     try:
@@ -148,11 +148,18 @@ async def _check(adapter_name: str, config: dict[str, str]) -> dict[str, Any]:
         await adapter.disconnect()
 
 
-def run(adapter: str = "fake", config: dict[str, str] | None = None) -> dict[str, Any]:
+def run(
+    adapter: str = "fake",
+    config: dict[str, Any] | None = None,
+    *,
+    allow_live: bool | None = None,
+) -> dict[str, Any]:
     """Buy, sell part of it, and read the account books back: a JSON-serializable,
     deterministic result (shape documented in the module docstring)."""
-    require_paper_adapter(adapter)
-    return asyncio.run(_check(adapter, config or {}))
+    cfg: dict[str, Any] = dict(config or {})
+    if adapter != "fake":
+        cfg.setdefault("allow_live", allow_live)
+    return asyncio.run(_check(adapter, cfg))
 
 
 def _parse_config(pairs: list[str]) -> dict[str, str]:
@@ -169,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--adapter", default="fake", help="registered adapter name")
     parser.add_argument("--config", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument(
+        "--allow-live",
+        action="store_true",
+        default=None,
+        help="Explicitly allow live order placement on a non-fake adapter",
+    )
     add_out_arg(parser)
     parser.add_argument(
         "--format",
@@ -182,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        result = run(args.adapter, _parse_config(args.config))
-    except (AdapterNotFound, ValueError) as exc:
+        result = run(args.adapter, _parse_config(args.config), allow_live=args.allow_live)
+    except (AdapterError, AdapterNotFound, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
 
     is_table = (args.format == "table") or (

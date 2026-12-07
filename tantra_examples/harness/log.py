@@ -24,9 +24,9 @@ Public API
 
 Environment
 -----------
-``VYAAPAAR_LOG_EVENTS`` (comma-separated) sets allowed events without code changes::
+``TANTRA_LOG_EVENTS`` (comma-separated) sets allowed events without code changes::
 
-    VYAAPAAR_LOG_EVENTS="order_filled,EVENT_MEMBERSHIP" python my_backtest.py
+    TANTRA_LOG_EVENTS="order_filled,EVENT_MEMBERSHIP" python my_backtest.py
 
 Discover available events at any time::
 
@@ -161,7 +161,7 @@ class EventFilter(logging.Filter):
     ----------
     allowed_events : Iterable[str] | None
         Allowed event names/prefixes to admit. ``None`` reads from
-        ``VYAAPAAR_LOG_EVENTS`` env var (comma-separated). If that is also unset,
+        ``TANTRA_LOG_EVENTS`` env var (comma-separated). If that is also unset,
         all events are admitted.
 
     Examples
@@ -172,13 +172,13 @@ class EventFilter(logging.Filter):
 
     Filter via environment variable::
 
-        VYAAPAAR_LOG_EVENTS="order_filled,order_rejected,EVENT_MEMBERSHIP" python bt.py
+        TANTRA_LOG_EVENTS="order_filled,order_rejected,EVENT_MEMBERSHIP" python bt.py
     """
 
     def __init__(self, allowed_events: Iterable[str] | None = None) -> None:
         super().__init__()
         if allowed_events is None:
-            env_val = os.environ.get("VYAAPAAR_LOG_EVENTS", "").strip()
+            env_val = os.environ.get("TANTRA_LOG_EVENTS", "").strip()
             if env_val:
                 allowed_events = [e.strip() for e in env_val.split(",") if e.strip()]
 
@@ -233,7 +233,7 @@ def setup_event_logging(
     """Configure structured event logging across Tantra.
 
     Call once at the top of a backtest script or entry point.  When no
-    arguments are given the function checks ``VYAAPAAR_LOG_EVENTS`` in the
+    arguments are given the function checks ``TANTRA_LOG_EVENTS`` in the
     environment and configures the root logger accordingly.
 
     Parameters
@@ -241,7 +241,7 @@ def setup_event_logging(
     allowed_events : Iterable[str] | None
         Allowed event names or prefixes, e.g.
         ``["order_filled", "EVENT_MEMBERSHIP"]``.
-        If *None* and ``VYAAPAAR_LOG_EVENTS`` is set in the environment, the
+        If *None* and ``TANTRA_LOG_EVENTS`` is set in the environment, the
         env var is used.  If both are absent, all events are emitted.
     level : int | str
         Logging threshold (default: ``logging.INFO``).
@@ -271,7 +271,7 @@ def setup_event_logging(
 
     Via env variable::
 
-        VYAAPAAR_LOG_EVENTS="order_filled,EVENT_BUY,EVENT_SELL" python bt.py
+        TANTRA_LOG_EVENTS="order_filled,EVENT_BUY,EVENT_SELL" python bt.py
     """
     if isinstance(level, str):
         level = getattr(logging, level.upper(), logging.INFO)
@@ -283,7 +283,7 @@ def setup_event_logging(
     handler.setLevel(level)
     handler.setFormatter(logging.Formatter(fmt))
 
-    if allowed_events is not None or "VYAAPAAR_LOG_EVENTS" in os.environ:
+    if allowed_events is not None or "TANTRA_LOG_EVENTS" in os.environ:
         handler.addFilter(EventFilter(allowed_events))
 
     # Remove existing StreamHandlers to prevent duplicate output
@@ -296,9 +296,9 @@ def setup_event_logging(
 
 
 # ---------------------------------------------------------------------------
-# Auto-initialization: if VYAAPAAR_LOG_EVENTS is set in the environment when
+# Auto-initialization: if TANTRA_LOG_EVENTS is set in the environment when
 # this module is first imported, configure logging immediately.
 # Scripts and examples don't need to call setup_event_logging() explicitly.
 # ---------------------------------------------------------------------------
-if os.environ.get("VYAAPAAR_LOG_EVENTS", "").strip():
+if os.environ.get("TANTRA_LOG_EVENTS", "").strip():
     setup_event_logging()
