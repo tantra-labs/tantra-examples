@@ -1,0 +1,10 @@
+# Catalog preset chain: relative value (PE below sector median) -> equal weight.
+#
+#   python examples/screening/06_run_chain.py --chain examples/screening/chains/catalog_preset_value.toml
+
+[[steps]]
+uses = "screen.catalog_preset"
+with = { preset_id = "relative_value_pe_below_sector_median", asof = "2025-03-01", top = 10 }
+
+[[steps]]
+uses = "size.equal_weight"

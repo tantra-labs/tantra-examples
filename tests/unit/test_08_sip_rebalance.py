@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -178,7 +179,7 @@ def test_time_weighted_return_handles_cash_inflow() -> None:
 
     # Without cash_inflows adjustment, naive return would be +50%
     naive = curve_metrics(curve, capital=100_000.0)
-    assert naive["total_return_pct"] == pytest.approx(50.0)
+    assert float(naive["total_return_pct"]) == pytest.approx(50.0)
 
     # With cash_inflows, TWR return is 0.0% and total return on invested (150k) is 0.0%
     adjusted = curve_metrics(
@@ -187,8 +188,8 @@ def test_time_weighted_return_handles_cash_inflow() -> None:
         cash_inflows={"2026-06-02": 50_000.0},
         total_invested=150_000.0,
     )
-    assert adjusted["total_return_pct"] == pytest.approx(0.0)
-    assert adjusted["sharpe"] == 0.0
+    assert float(adjusted["total_return_pct"]) == pytest.approx(0.0)
+    assert adjusted["sharpe"] == Decimal(0)
 
 
 def test_sip_count_exceeds_available_sessions_raises(ex) -> None:

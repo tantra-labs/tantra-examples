@@ -17,9 +17,9 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-# Grafted deterministic engine runs on the wheel simulator/runner
-# (`tantra.backtest`, `tantra_examples.harness.runner`: gap 0006) with the India
-# cost/settlement wheel surface (`tantra.markets.india` costs + settlement).
+# Deterministic portfolio backtest runner built over the wheel simulator
+# (`tantra.backtest`, `tantra_examples.harness.runner`) and India cost/settlement
+# schedule (`tantra.markets.india`).
 from tantra.backtest import (
     FillCostFn as SimFillCostFn,
 )
@@ -152,9 +152,6 @@ class Backtest:
         )
 
 
-# ---------------------------------------------------------------------------
-# Stage-1 grafts from the harness backtest module (staged port, plan 0002)
-# ---------------------------------------------------------------------------
 FillCostFn = Callable[[OrderSide, Decimal, Decimal], Decimal]
 """Simulator fill-cost contract: ``(side, quantity, price) -> cost``; cost in INR Decimal."""
 
@@ -165,23 +162,6 @@ def canonical_hash(payload: Any) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-# India equity-delivery (CNC) rates transcribed exactly from the kernel cost pack
-# (markets.india.costs, 2025-26 discount-broker schedule).
-_PAISE = Decimal("0.01")
-_EQ_DEL_STT_SELL = Decimal("0.0010")
-_EQ_DEL_STAMP_BUY = Decimal("0.00015")
-_EQ_DEL_EXCH = Decimal("0.0000297")
-_EQ_DEL_SEBI = Decimal("0.000001")
-_EQ_DEL_IPFT = Decimal("0.000001")
-_EQ_DEL_BROKERAGE_PCT = Decimal("0.0003")
-_EQ_DEL_BROKERAGE_CAP = Decimal("20")
-_GST_RATE = Decimal("0.18")
-
-
-def _is_buy(side: OrderSide | str) -> bool:
-    return str(getattr(side, "value", side)).upper().endswith("BUY")
-
-
 def _side_value(side: OrderSide | CompiledOrderSide) -> str:
     if isinstance(side, OrderSide):
         return side.value
@@ -189,38 +169,20 @@ def _side_value(side: OrderSide | CompiledOrderSide) -> str:
 
 
 def nse_equity_delivery_fill_cost(side: OrderSide, quantity: Decimal, price: Decimal) -> Decimal:
-    """NSE equity-delivery (CNC) cost of one fill as exact Decimal.
+    """NSE equity-delivery (CNC) cost of one fill as exact ``Decimal`` via the wheel.
 
-    Each leg is rounded to the paisa once, then legs sum (matching the kernel cost
-    pack's fill-cost function). Statutory legs: STT on sell only, stamp duty on buy
-    only, GST on the taxable legs. Second-arg/3rd-arg also accept strings/ints via
-    ``Decimal(str(...))`` so callers never need floats.
+    Delegates directly to :func:`tantra.markets.india.costs.nse_equity_delivery_fill_cost`
+    and returns its major-unit INR ``Decimal`` value. Second/third arguments also accept
+    strings or ints via ``Decimal(str(...))`` so callers never need floats.
     """
     qty = quantity if isinstance(quantity, Decimal) else Decimal(str(quantity))
     px = price if isinstance(price, Decimal) else Decimal(str(price))
-    notional = abs(qty * px)
-    if notional <= 0:
-        return _PAISE
-    brokerage = min(_EQ_DEL_BROKERAGE_PCT * notional, _EQ_DEL_BROKERAGE_CAP)
-    legs = (
-        brokerage,
-        _PAISE if _is_buy(side) else _EQ_DEL_STT_SELL * notional,
-        _EQ_DEL_EXCH * notional,
-        _EQ_DEL_SEBI * notional,
-        _EQ_DEL_IPFT * notional,
-        _EQ_DEL_STAMP_BUY * notional if _is_buy(side) else _PAISE,
-        _GST_RATE * (brokerage + (_EQ_DEL_EXCH + _EQ_DEL_SEBI + _EQ_DEL_IPFT) * notional),
-    )
-    total = _PAISE
-    for leg in legs:
-        total += leg.quantize(_PAISE)
-    return total
+    return _fill_cost_nse_equity_delivery(side, qty, px).to_major()
 
 
-# --- deterministic engine graft (run_portfolio_backtest) --------------------
-# Verbatim from the honba-harness backtest module (D3: fresh ``backtest.py`` is
-# canonical; the engine family below is grafted). ``canonical_hash`` stays the
-# fresh definition above (identical body).
+# --- Portfolio backtest runner (run_portfolio_backtest) -----------------------
+# Next-open multi-session simulator over ``tantra.backtest`` + ``tantra-ledger``;
+# ``canonical_hash`` is shared with the minimal bar-by-bar ``Backtest`` above.
 INR = Currency.INR
 
 _REJECTION_KIND = {
@@ -328,7 +290,7 @@ class BacktestRun:
         kinds = [e.kind for e in self.order_events]
         last = self.curve[-1]
         return {
-            **curve_metrics(curve, capital),
+            **{k: float(v) for k, v in curve_metrics(curve, capital).items()},
             **{
                 k: float(v)
                 for k, v in exposure_metrics(curve, _major(self.traded_notional_minor)).items()
@@ -397,8 +359,6 @@ def run_portfolio_backtest(
     if test_start > test_end:
         raise ValueError(f"test_start {test_start} is after test_end {test_end}")
     if settlement_days is None:
-        # The wheel simulator needs an explicit cycle until the India market pack ships
-        # (tantra_examples/docs/gaps/0004-*); the mirror knows it as of ``test_start``.
         settlement_days = settlement_days_for(exchange, as_of=test_start)
     for flow in cashflows:
         if not test_start <= flow.date <= test_end:
@@ -509,9 +469,7 @@ def run_portfolio_backtest(
         )
     # Project fees as the paisa-consistent sum of the per-fill costs recorded in
     # ``run.fills`` (each ``cost_minor`` already paisa-rounded), so the artifact is
-    # self-consistent: ``metrics.total_fees_minor == sum(fill cost_minor)``. The raw
-    # ``port.fees`` total is exact to the fill-cost model's 4dp and may differ by a
-    # paisa or two from that rounded sum.
+    # self-consistent: ``metrics.total_fees_minor == sum(fill cost_minor)``.
     run.fees_minor = sum(_minor(f.costs) for f in runner.fills)
     run.traded_notional_minor = _minor(port.traded_notional)
     run.final_positions = {iid.symbol: qty for iid, qty in port.positions.items()}

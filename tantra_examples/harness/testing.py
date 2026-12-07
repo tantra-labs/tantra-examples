@@ -4,7 +4,7 @@
 respective instrument (or ``fill_delay`` bars later at the open), with no costs.
 Sells fill before buys within each batch to prevent insufficient funds on rebalances.
 ``BarCloseFills`` is the simulated execution port of the conformance suite
-(mirrors ``honba_sim::BarFillEngine``): it is re-exported from the shipped
+(mirrors ``tantra-exec`` ``BarFillEngine``): it is re-exported from the shipped
 ``tantra.backtest.bar_close_fills`` (ex 0006 consolidation) instead of being
 mirrored here. Use ``tantra.backtest`` for realistic simulation.
 
@@ -173,6 +173,10 @@ def _fill(
     strategy.handle_fill(fill)
 
 
+def _dec(value: Decimal | float | int | str) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(str(value))
+
+
 def from_wire_messages(
     payload: str | bytes,
 ) -> list[tuple[Bar | QuoteTick | TradeTick, int]]:
@@ -193,27 +197,27 @@ def from_wire_messages(
             domain = Bar(
                 event.bar_type.instrument_id.to_domain(),
                 event.ts_event.to_ns(),
-                event.open,
-                event.high,
-                event.low,
-                event.close,
-                event.volume,
+                _dec(event.open),
+                _dec(event.high),
+                _dec(event.low),
+                _dec(event.close),
+                _dec(event.volume),
             )
         elif isinstance(event, wire.QuoteEvent):
             domain = QuoteTick(
                 event.instrument_id.to_domain(),
                 event.ts_event.to_ns(),
-                event.bid_price,
-                event.ask_price,
-                event.bid_size,
-                event.ask_size,
+                _dec(event.bid_price),
+                _dec(event.ask_price),
+                _dec(event.bid_size),
+                _dec(event.ask_size),
             )
         elif isinstance(event, wire.TradeEvent):
             domain = TradeTick(
                 event.instrument_id.to_domain(),
                 event.ts_event.to_ns(),
-                event.price,
-                event.size,
+                _dec(event.price),
+                _dec(event.size),
                 AggressorSide(event.aggressor_side.value),
                 event.trade_id,
             )

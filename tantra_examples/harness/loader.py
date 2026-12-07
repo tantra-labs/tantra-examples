@@ -11,7 +11,7 @@ or one of its parents.
 """
 
 # ruff: noqa: E501
-# Verbatim kernel mirror (honba-tamashii strategies/loader.py, retargeted).
+# Kernel mirror (tantra-strategies loader.py, retargeted).
 # Kernel-owner gap: 0006-tantra-wheel-kernel-domain-surface.
 
 from __future__ import annotations

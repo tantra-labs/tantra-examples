@@ -1,10 +1,10 @@
 """mutual_funds/01_fetch_nav: Load and explore AMFI NAV history.
 
-Uses `tantra_data.loaders.amfi.AmfiNavLoader` to read NAV series for a scheme from the
-local Parquet store and print them as stored (no resampling; gaps are not reported).
-Teaches the NAV-as-bar model (`open=high=low=close=nav`, zero volume) the other mutual-fund
-examples build on. There is no `Strategy` here — runs are offline and deterministic
-on recorded NAV fixtures.
+Uses `tantra_examples.amfi.AmfiNavLoader` (backed by `tantra.store.ParquetBarStore`) to
+read NAV series for a scheme from the local Parquet store and print them as stored (no
+resampling; gaps are not reported). Teaches the NAV-as-bar model (`open=high=low=close=nav`,
+zero volume) the other mutual-fund examples build on. There is no `Strategy` here — runs
+are offline and deterministic on recorded NAV fixtures.
 
 Run::
 
@@ -24,8 +24,8 @@ Pitfalls::
       AMFI codes and separate NAVs. An IDCW NAV drops on each payout, so it is not a total-return
       series.
     - Survivorship: only schemes that were imported appear, and merged or wound-up schemes drop out
-      of the current NAVAll feed. `--category` is not usable yet, because `load_category` is a stub
-      that returns no schemes.
+      of the current NAVAll feed. `--category` raises `AmfiCategoryUnavailableError` until
+      scheme-to-category metadata lands in `tantra-data` (root gap 0012).
 """
 
 from __future__ import annotations
@@ -35,8 +35,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from tantra_data.loaders.amfi import AmfiNavLoader
-
+from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
 
@@ -51,6 +50,7 @@ def run(
     latest: bool = False,
     out: Path | None = None,
 ) -> dict[str, Any]:
+    del out
     loader = AmfiNavLoader()
 
     if latest and scheme:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from tantra_examples import SampleInstruments, synthetic_bars
+from tantra_examples.output import print_data_source_banner
 
 
 def _write_bars_csv(bars: list[Any], path: Path) -> None:
@@ -46,7 +47,9 @@ def _read_bars_csv(path: Path) -> list[dict[str, str]]:
 
 def main() -> dict[str, object]:
     instrument = SampleInstruments.NIFTY50
-    bars = synthetic_bars(instrument, days=250, seed=42)
+    seed = 42
+    print_data_source_banner("synthetic", seed=seed)
+    bars = synthetic_bars(instrument, days=250, seed=seed)
     with tempfile.TemporaryDirectory() as tmp:
         csv_path = Path(tmp) / "bars.csv"
         _write_bars_csv(bars, csv_path)
@@ -54,6 +57,7 @@ def main() -> dict[str, object]:
 
     return {
         "instrument": instrument.value,
+        "data_source": f"synthetic (seed={seed})",
         "bars_generated": len(bars),
         "rows_reloaded": len(rows),
         "first_ts": bars[0].ts.isoformat(),

@@ -1,27 +1,39 @@
-"""Small SQL fragments shared by the point-in-time screeners."""
+"""Small parameterized SQL fragments shared by the point-in-time screeners."""
 
 from __future__ import annotations
 
 import datetime as dt
+from typing import Any
 
-__all__ = ["DEFAULT_FISCAL_LAG_DAYS", "DEFAULT_MAX_STALE_DAYS", "fiscal_cutoff", "stale_price_sql"]
+__all__ = [
+    "DEFAULT_FISCAL_LAG_DAYS",
+    "DEFAULT_MAX_STALE_DAYS",
+    "fiscal_cutoff",
+    "stale_price_filter",
+]
 
 #: A symbol whose last bar is older than this many calendar days before ``--asof`` is skipped.
 #: 10 days spans a long exchange holiday run plus a short trading halt; anything older is almost
 #: certainly delisted, suspended or otherwise untradeable.
 DEFAULT_MAX_STALE_DAYS = 10
 
+_ALLOWED_DATE_COLUMNS = frozenset({"p.bar_date", "m.bar_date", "bar_date"})
 
-def stale_price_sql(asof: dt.date, max_stale_days: int | None, column: str) -> str:
-    """``AND <column> >= <asof - max_stale_days>`` or ``""`` when the check is disabled.
+
+def stale_price_filter(
+    asof: dt.date, max_stale_days: int | None, column: str
+) -> tuple[str, dict[str, Any]]:
+    """Return ``("AND <column> >= $stale_floor::DATE", {"stale_floor": ...})`` or empty.
 
     ``None`` or a value ``<= 0`` disables the recency check (last bar at or before ``asof``
     qualifies however old it is).
     """
+    if column not in _ALLOWED_DATE_COLUMNS:
+        raise ValueError(f"disallowed date column {column!r}")
     if max_stale_days is None or max_stale_days <= 0:
-        return ""
+        return "", {}
     floor = asof - dt.timedelta(days=max_stale_days)
-    return f"AND {column} >= '{floor.isoformat()}'"
+    return f"AND {column} >= $stale_floor::DATE", {"stale_floor": floor.isoformat()}
 
 
 #: Default reporting-lag proxy, in calendar days. SEBI LODR gives listed companies up to 45 days

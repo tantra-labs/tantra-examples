@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import inspect
 from decimal import Decimal
 
 from hypothesis import given
@@ -10,6 +12,7 @@ from tantra.algo_analytics.metrics import curve_sharpe_max_drawdown
 
 from tantra_examples.metrics import (
     SESSIONS_PER_YEAR,
+    curve_metrics,
     exposure_metrics,
     max_drawdown,
     sharpe_ratio,
@@ -23,8 +26,21 @@ _values = st.lists(
 )
 
 
-def _curve(values: list[Decimal], cash: Decimal = Decimal(0)) -> list[dict[str, Decimal]]:
-    return [{"value": v, "cash": cash} for v in values]
+def _curve(values: list[Decimal], cash: Decimal = Decimal(0)) -> list[dict[str, object]]:
+    start = dt.date(2026, 1, 1)
+    return [
+        {
+            "date": (start + dt.timedelta(days=i * 30)).isoformat(),
+            "value": v,
+            "cash": cash,
+        }
+        for i, v in enumerate(values)
+    ]
+
+
+def test_sessions_per_year_matches_wheel_default() -> None:
+    default = inspect.signature(curve_sharpe_max_drawdown).parameters["periods_per_year"].default
+    assert default == SESSIONS_PER_YEAR
 
 
 @given(_values)
@@ -36,6 +52,16 @@ def test_sharpe_and_drawdown_match_wheel(values: list[Decimal]) -> None:
     assert max_drawdown(curve) <= 0
     assert isinstance(sharpe_ratio(curve), Decimal)
     assert isinstance(max_drawdown(curve), Decimal)
+
+
+@given(_values)
+def test_curve_metrics_returns_exact_decimals_matching_wheel(values: list[Decimal]) -> None:
+    curve = _curve(values)
+    m = curve_metrics(curve, capital=values[0])
+    assert all(isinstance(v, Decimal) for v in m.values())
+    assert m["sharpe"] == sharpe_ratio(curve)
+    assert m["max_drawdown_pct"] == max_drawdown(curve)
+    assert m["final_value"] == values[-1]
 
 
 def test_exposure_metrics_golden() -> None:

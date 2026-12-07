@@ -11,7 +11,7 @@ from tantra_examples.screening.common import (
     DEFAULT_FISCAL_LAG_DAYS,
     DEFAULT_MAX_STALE_DAYS,
     fiscal_cutoff,
-    stale_price_sql,
+    stale_price_filter,
 )
 from tantra_examples.screening.paths import find_duckdb_path
 
@@ -121,7 +121,7 @@ def screen_intelligent_investor(
     cutoff_str = fiscal_cutoff(asof_date, fiscal_lag_days)
 
     con = duckdb.connect()
-    con.execute(f"ATTACH '{db_path}' AS fund (READ_ONLY)")
+    con.execute("ATTACH ? AS fund (READ_ONLY)", [str(db_path)])
     null_de = "r.debt_to_equity IS NULL OR " if allow_missing else ""
     null_cr_ii = (
         "s.current_assets IS NULL OR s.current_liabilities IS NULL OR " if allow_missing else ""
@@ -134,76 +134,90 @@ def screen_intelligent_investor(
     effective_max_pb = eff["max_pb"]
     logger.info("Graham %s effective thresholds: %s", mode, eff)
 
+    params: dict[str, Any] = {
+        "catalog_glob": catalog_glob,
+        "train_start": train_start,
+        "asof": asof_str,
+        "cutoff": cutoff_str,
+        "min_margin_of_safety": float(min_margin_of_safety),
+    }
+
     filters = [
         "r.eps IS NOT NULL AND r.eps > 0",
         "r.stockholders_equity IS NOT NULL AND r.stockholders_equity > 0",
         "s.shares IS NOT NULL AND s.shares > 0",
+        (
+            "((sqrt(22.5 * r.eps * (r.stockholders_equity / s.shares)) - p.close) / "
+            "nullif(sqrt(22.5 * r.eps * (r.stockholders_equity / s.shares)), 0)) * 100 >= "
+            "$min_margin_of_safety"
+        ),
     ]
 
-    # Graham Number and Margin of Safety expression:
-    # graham_val = sqrt(22.5 * r.eps * (r.stockholders_equity / s.shares))
-    # mos_pct = ((graham_val - p.close) / graham_val) * 100
-    filters.append(
-        f"((sqrt(22.5 * r.eps * (r.stockholders_equity / s.shares)) - p.close) / "
-        f"nullif(sqrt(22.5 * r.eps * (r.stockholders_equity / s.shares)), 0)) * 100 >= "
-        f"{min_margin_of_safety}"
-    )
-
     if effective_max_product and effective_max_product > 0:
+        params["max_graham_product"] = float(effective_max_product)
         filters.append(
-            f"(p.close / nullif(r.eps, 0)) * (p.close / nullif(r.stockholders_equity "
-            f"/ nullif(s.shares, 0), 0)) <= "
-            f"{effective_max_product}"
+            "(p.close / nullif(r.eps, 0)) * (p.close / nullif(r.stockholders_equity "
+            "/ nullif(s.shares, 0), 0)) <= $max_graham_product"
         )
 
     if effective_max_pe and effective_max_pe > 0:
-        filters.append(f"(p.close / nullif(r.eps, 0)) <= {effective_max_pe}")
+        params["max_pe"] = float(effective_max_pe)
+        filters.append("(p.close / nullif(r.eps, 0)) <= $max_pe")
 
     if effective_max_pb and effective_max_pb > 0:
+        params["max_pb"] = float(effective_max_pb)
         filters.append(
-            f"(p.close / nullif(r.stockholders_equity / nullif(s.shares, 0), 0)) <= "
-            f"{effective_max_pb}"
+            "(p.close / nullif(r.stockholders_equity / nullif(s.shares, 0), 0)) <= $max_pb"
         )
 
     if effective_max_debt_eq and effective_max_debt_eq > 0:
-        filters.append(f"({null_de}r.debt_to_equity <= {effective_max_debt_eq})")
+        params["max_debt_equity"] = float(effective_max_debt_eq)
+        filters.append(f"({null_de}r.debt_to_equity <= $max_debt_equity)")
 
     if min_current_ratio and min_current_ratio > 0:
+        params["min_current_ratio"] = float(min_current_ratio)
         filters.append(
             f"({null_cr_ii}(s.current_assets / nullif(s.current_liabilities, 0)) >= "
-            f"{min_current_ratio})"
+            "$min_current_ratio)"
         )
 
     if min_div_yield > 0 or mode == "defensive":
         threshold_div = min_div_yield if min_div_yield > 0 else 0.5
+        params["min_div_yield"] = float(threshold_div)
         filters.append(
-            f"(abs(coalesce(s.div_cfo, s.div_common, 0)) / nullif(s.shares, 0) / "
-            f"nullif(p.close, 0) * 100) >= "
-            f"{threshold_div}"
+            "(abs(coalesce(s.div_cfo, s.div_common, 0)) / nullif(s.shares, 0) / "
+            "nullif(p.close, 0) * 100) >= $min_div_yield"
         )
 
     if require_positive_fcf:
         filters.append("r.free_cash_flow IS NOT NULL AND r.free_cash_flow > 0")
 
     filter_sql = "\n      AND ".join(filters)
+    stale_sql, stale_params = stale_price_filter(asof_date, max_stale_days, "p.bar_date")
+    params.update(stale_params)
+
+    limit_sql = ""
+    if top and top > 0:
+        params["top"] = int(top)
+        limit_sql = "LIMIT $top"
 
     query = f"""
     WITH bars AS (
-        SELECT 
+        SELECT
             regexp_extract(filename, 'NSE/([^/]+)/', 1) as symbol,
             epoch_ms(ts // 1000000)::DATE as bar_date,
             close, high, low, volume
-        FROM read_parquet('{catalog_glob}', filename=true)
-        WHERE bar_date >= '{train_start}' AND bar_date <= '{asof_str}'
+        FROM read_parquet($catalog_glob, filename=true)
+        WHERE bar_date >= $train_start::DATE AND bar_date <= $asof::DATE
     ),
     prices AS (
-        SELECT 
+        SELECT
             symbol, bar_date, close,
-            MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING AND 
+            MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING AND
             CURRENT ROW) as low52,
-            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING 
+            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING
             AND CURRENT ROW) as high52,
-            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 
+            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN
             UNBOUNDED PRECEDING AND CURRENT ROW) as first_train_close,
             ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY bar_date DESC) as rn,
             COUNT(*) OVER (PARTITION BY symbol ORDER BY bar_date) as bar_count
@@ -213,7 +227,7 @@ def screen_intelligent_investor(
         SELECT symbol, fiscal_date, roce_pct, debt_to_equity, operating_margin_pct,
                eps, free_cash_flow, stockholders_equity, net_income
         FROM fund.financial_ratios
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
     ),
@@ -225,7 +239,7 @@ def screen_intelligent_investor(
             MAX(CASE WHEN line_item = 'Common Stock Dividend Paid' THEN value END) AS div_common,
             MAX(CASE WHEN line_item = 'Diluted Average Shares' THEN value END) AS shares
         FROM fund.financial_statements
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         GROUP BY symbol, fiscal_date
     ),
@@ -234,7 +248,7 @@ def screen_intelligent_investor(
         FROM stmt s
         JOIN ratios r ON s.symbol = r.symbol AND s.fiscal_date = r.fiscal_date
     )
-    SELECT 
+    SELECT
         p.symbol,
         coalesce(c.company_name, p.symbol) as company_name,
         round(p.close, 2) as asof_close,
@@ -247,15 +261,15 @@ def screen_intelligent_investor(
         round(r.stockholders_equity / nullif(s.shares, 0), 2) as bvps,
         round(p.close / nullif(r.eps, 0), 1) as pe_ratio,
         round(p.close / nullif(r.stockholders_equity / nullif(s.shares, 0), 0), 2) as pb_ratio,
-        round((p.close / nullif(r.eps, 0)) * (p.close / nullif(r.stockholders_equity / 
+        round((p.close / nullif(r.eps, 0)) * (p.close / nullif(r.stockholders_equity /
         nullif(s.shares, 0), 0)), 1) as graham_product,
         round(sqrt(22.5 * r.eps * (r.stockholders_equity / nullif(s.shares, 0))), 2) as graham_num,
-        round(((sqrt(22.5 * r.eps * (r.stockholders_equity / nullif(s.shares, 0))) - p.close) / 
-               nullif(sqrt(22.5 * r.eps * (r.stockholders_equity / nullif(s.shares, 0))), 0)) * 
+        round(((sqrt(22.5 * r.eps * (r.stockholders_equity / nullif(s.shares, 0))) - p.close) /
+               nullif(sqrt(22.5 * r.eps * (r.stockholders_equity / nullif(s.shares, 0))), 0)) *
                100, 1) as margin_of_safety_pct,
         round(s.current_assets / nullif(s.current_liabilities, 0), 2) as current_ratio,
         round(r.debt_to_equity, 2) as debt_to_equity,
-        round(abs(coalesce(s.div_cfo, s.div_common, 0)) / nullif(s.shares, 0) / nullif(p.close, 
+        round(abs(coalesce(s.div_cfo, s.div_common, 0)) / nullif(s.shares, 0) / nullif(p.close,
         0) * 100, 2) as div_yield_pct,
         round(r.roce_pct, 1) as roce_pct
     FROM prices p
@@ -263,13 +277,13 @@ def screen_intelligent_investor(
     JOIN ratios r ON p.symbol = r.symbol
     JOIN stmt_latest s ON p.symbol = s.symbol
     WHERE p.rn = 1 AND p.bar_count >= 100
-      {stale_price_sql(asof_date, max_stale_days, "p.bar_date")}
+      {stale_sql}
       AND {filter_sql}
     ORDER BY margin_of_safety_pct DESC, graham_product ASC, pe_ratio ASC
-    {f"LIMIT {top}" if top and top > 0 else ""}
+    {limit_sql}
     """
 
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, params).fetchall()
     candidates: list[dict[str, Any]] = []
     for r in rows:
         candidates.append(
@@ -351,9 +365,16 @@ def screen_net_net(
     cutoff_str = fiscal_cutoff(asof_date, fiscal_lag_days)
 
     con = duckdb.connect()
-    con.execute(f"ATTACH '{db_path}' AS fund (READ_ONLY)")
+    con.execute("ATTACH ? AS fund (READ_ONLY)", [str(db_path)])
     null_de = "r.debt_to_equity IS NULL OR " if allow_missing else ""
     null_cr_nn = "s.current_liabilities IS NULL OR " if allow_missing else ""
+
+    params: dict[str, Any] = {
+        "catalog_glob": catalog_glob,
+        "train_start": train_start,
+        "asof": asof_str,
+        "cutoff": cutoff_str,
+    }
 
     filters = [
         "s.shares IS NOT NULL AND s.shares > 0",
@@ -373,10 +394,12 @@ def screen_net_net(
         filters.append(f"{ncav_expr} > 0")
 
     if max_price_to_ncav is not None and max_price_to_ncav > 0:
-        filters.append(f"{p_to_ncav_expr} <= {max_price_to_ncav}")
+        params["max_price_to_ncav"] = float(max_price_to_ncav)
+        filters.append(f"{p_to_ncav_expr} <= $max_price_to_ncav")
 
     if min_ncav_margin_of_safety is not None:
-        filters.append(f"{mos_expr} >= {min_ncav_margin_of_safety}")
+        params["min_ncav_mos"] = float(min_ncav_margin_of_safety)
+        filters.append(f"{mos_expr} >= $min_ncav_mos")
 
     if require_positive_cfo:
         filters.append("r.operating_cash_flow IS NOT NULL AND r.operating_cash_flow > 0")
@@ -385,33 +408,42 @@ def screen_net_net(
         filters.append("r.eps IS NOT NULL AND r.eps > 0")
 
     if max_debt_equity is not None and max_debt_equity > 0:
-        filters.append(f"({null_de}r.debt_to_equity <= {max_debt_equity})")
+        params["max_debt_equity"] = float(max_debt_equity)
+        filters.append(f"({null_de}r.debt_to_equity <= $max_debt_equity)")
 
     if min_current_ratio > 0:
+        params["min_current_ratio"] = float(min_current_ratio)
         filters.append(
             f"({null_cr_nn}(s.current_assets / nullif(s.current_liabilities, 0)) >= "
-            f"{min_current_ratio})"
+            "$min_current_ratio)"
         )
 
     filter_sql = (chr(10) + "      AND ").join(filters)
+    stale_sql, stale_params = stale_price_filter(asof_date, max_stale_days, "p.bar_date")
+    params.update(stale_params)
+
+    limit_sql = ""
+    if top and top > 0:
+        params["top"] = int(top)
+        limit_sql = "LIMIT $top"
 
     query = f"""
     WITH bars AS (
-        SELECT 
+        SELECT
             regexp_extract(filename, 'NSE/([^/]+)/', 1) as symbol,
             epoch_ms(ts // 1000000)::DATE as bar_date,
             close, high, low, volume
-        FROM read_parquet('{catalog_glob}', filename=true)
-        WHERE bar_date >= '{train_start}' AND bar_date <= '{asof_str}'
+        FROM read_parquet($catalog_glob, filename=true)
+        WHERE bar_date >= $train_start::DATE AND bar_date <= $asof::DATE
     ),
     prices AS (
-        SELECT 
+        SELECT
             symbol, bar_date, close,
-            MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING AND 
+            MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING AND
             CURRENT ROW) as low52,
-            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING 
+            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING
             AND CURRENT ROW) as high52,
-            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 
+            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN
             UNBOUNDED PRECEDING AND CURRENT ROW) as first_train_close,
             ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY bar_date DESC) as rn,
             COUNT(*) OVER (PARTITION BY symbol ORDER BY bar_date) as bar_count
@@ -421,7 +453,7 @@ def screen_net_net(
         SELECT symbol, fiscal_date, roce_pct, debt_to_equity, operating_margin_pct,
                eps, free_cash_flow, stockholders_equity, total_debt, operating_cash_flow
         FROM fund.financial_ratios
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         QUALIFY ROW_NUMBER() OVER (
             PARTITION BY symbol, fiscal_date ORDER BY period_type NULLS LAST
@@ -434,12 +466,12 @@ def screen_net_net(
                 'Liabilities Net Minority '
                 'Interest' THEN value END) AS total_liabilities,
             MAX(CASE WHEN line_item = 'Current Liabilities' THEN value END) AS current_liabilities,
-            MAX(CASE WHEN line_item = 'Total Non Current Liabilities Net Minority Interest' 
+            MAX(CASE WHEN line_item = 'Total Non Current Liabilities Net Minority Interest'
             THEN value END) AS non_current_liabilities,
             MAX(CASE WHEN line_item = 'Diluted Average Shares' THEN value END) AS shares,
             MAX(CASE WHEN line_item = 'Cash And Cash Equivalents' THEN value END) AS cash
         FROM fund.financial_statements
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         GROUP BY symbol, fiscal_date
     ),
@@ -449,7 +481,7 @@ def screen_net_net(
         FROM stmt
         QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
     )
-    SELECT 
+    SELECT
         p.symbol,
         coalesce(c.company_name, p.symbol) as company_name,
         round(p.close, 2) as asof_close,
@@ -459,7 +491,7 @@ def screen_net_net(
         round(((p.close / p.high52) - 1.0) * 100, 1) as pct_from_high,
         round(((p.close / p.first_train_close) - 1.0) * 100, 1) as train_ret_pct,
         round(s.current_assets / 1e7, 1) as cur_assets_cr,
-        round(coalesce(s.total_liabilities, s.current_liabilities + 
+        round(coalesce(s.total_liabilities, s.current_liabilities +
         coalesce(s.non_current_liabilities, 0)) / 1e7, 1) as tot_liab_cr,
         round({ncav_expr} / 1e7, 1) as ncav_cr,
         round({ncav_ps_expr}, 2) as ncav_per_share,
@@ -477,13 +509,13 @@ def screen_net_net(
     JOIN stmt_latest s ON p.symbol = s.symbol
     LEFT JOIN ratios r ON p.symbol = r.symbol AND r.fiscal_date = s.fiscal_date
     WHERE p.rn = 1 AND p.bar_count >= 100
-      {stale_price_sql(asof_date, max_stale_days, "p.bar_date")}
+      {stale_sql}
       AND {filter_sql}
     ORDER BY price_to_ncav ASC, ncav_margin_of_safety_pct DESC
-    {f"LIMIT {top}" if top and top > 0 else ""}
+    {limit_sql}
     """
 
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, params).fetchall()
     candidates: list[dict[str, Any]] = []
     for r in rows:
         candidates.append(

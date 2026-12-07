@@ -1,20 +1,19 @@
 """Performance metrics: exact ``Decimal`` equity and trade statistics.
 
-``compute_metrics`` / ``fills_equity_curve`` are exact ``Decimal``. The public
-``exposure_metrics`` / ``max_drawdown`` / ``sharpe_ratio`` / ``sortino_ratio``
-helpers also return ``Decimal`` (Sharpe and drawdown come from the wheel's
-``tantra.algo_analytics.metrics``). ``curve_metrics`` and ``_xirr`` below remain a
-float session-statistics port (see the zero-float exception banner).
+All metrics in this module use exact ``Decimal`` arithmetic and derive Sharpe and
+drawdown from the wheel's ``tantra.algo_analytics.metrics.curve_sharpe_max_drawdown``.
+``SESSIONS_PER_YEAR`` is read directly from the wheel function signature so there
+is a single source of truth.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import math
+import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from tantra.algo_analytics.metrics import curve_sharpe_max_drawdown
@@ -22,6 +21,9 @@ from tantra.algo_analytics.metrics import curve_sharpe_max_drawdown
 from tantra_examples._compat import D
 
 ANNUALIZATION = Decimal(252)
+SESSIONS_PER_YEAR: int = int(
+    inspect.signature(curve_sharpe_max_drawdown).parameters["periods_per_year"].default
+)
 
 __all__ = [
     "ANNUALIZATION",
@@ -79,7 +81,7 @@ def compute_metrics(
     annualized_return = (
         (equity_curve[-1] / equity_curve[0]) ** (D(1) / years) - D(1) if years > 0 else D(0)
     )
-    max_drawdown = _max_drawdown(equity_curve)
+    max_dd = _max_drawdown(equity_curve)
 
     mean = sum(returns, D(0)) / D(len(returns))
     std = _stddev(returns)
@@ -89,7 +91,7 @@ def compute_metrics(
     downside_std = _stddev(downside) if downside else D(0)
     sortino = (mean / downside_std * ANNUALIZATION.sqrt()) if downside_std > 0 else D(0)
 
-    calmar = (annualized_return / abs(max_drawdown)) if max_drawdown != 0 else D(0)
+    calmar = (annualized_return / abs(max_dd)) if max_dd != 0 else D(0)
 
     if trades:
         pnls = [trade.pnl for trade in trades]
@@ -106,7 +108,7 @@ def compute_metrics(
         sharpe=sharpe,
         sortino=sortino,
         calmar=calmar,
-        max_drawdown=max_drawdown,
+        max_drawdown=max_dd,
         win_rate=win_rate,
         expectancy=expectancy,
     )
@@ -124,82 +126,91 @@ def _stddev(values: list[Decimal]) -> Decimal:
 
 def _max_drawdown(equity_curve: list[Decimal]) -> Decimal:
     peak = equity_curve[0]
-    max_drawdown = D(0)
+    max_dd = D(0)
     for value in equity_curve[1:]:
         if value > peak:
             peak = value
         drawdown = (value - peak) / peak if peak != 0 else D(0)
-        if drawdown < max_drawdown:
-            max_drawdown = drawdown
-    return max_drawdown
+        if drawdown < max_dd:
+            max_dd = drawdown
+    return max_dd
 
 
-# ============================================================================
-# Zero-float exception: session-level statistics below are intentionally floats
-# (staged port of the harness statistics module; ledger math above stays Decimal).
-# ============================================================================
+def _dec(x: Decimal | int | str | float) -> Decimal:
+    """Exact Decimal from a scalar (floats go through ``str`` so 0.1 stays 0.1)."""
+    return x if isinstance(x, Decimal) else Decimal(str(x))
 
 
-SESSIONS_PER_YEAR = 252
+def _curve_values(curve: Sequence[Mapping[str, Any]]) -> list[Decimal]:
+    return [_dec(p["value"]) for p in curve]
 
 
 def _xirr(
-    cash_flows: Sequence[tuple[dt.date, float]], tol: float = 1e-6, max_iter: int = 100
-) -> float | None:
-    """Annualized money-weighted return (XIRR) via Newton-Raphson with a bisection fallback.
-
-    ``cash_flows``: ``(date, amount)`` pairs, outflows negative and the terminal value
-    positive. Returns the rate as a percentage, or ``None`` if it can't be solved. A separate
-    copy of the same algorithm as :func:`tantra_examples.sip_plan.calculate_xirr`, kept local so
-    this lightweight, dependency-free module doesn't import that heavier one.
-    """
+    cash_flows: Sequence[tuple[dt.date, Decimal | float | int | str]],
+    tol: Decimal = Decimal("1e-6"),
+    max_iter: int = 100,
+) -> Decimal | None:
+    """Annualized money-weighted return (XIRR) via pure-Decimal Newton-Raphson + bisection."""
     if len(cash_flows) < 2:
         return None
-    amounts = [a for _, a in cash_flows]
+    amounts = [_dec(a) for _, a in cash_flows]
     if not (any(a < 0 for a in amounts) and any(a > 0 for a in amounts)):
         return None
 
     d0 = cash_flows[0][0]
-    fractions = [(d - d0).days / 365.25 for d, _ in cash_flows]
+    days_per_year = Decimal("365.25")
+    fractions = [Decimal((d - d0).days) / days_per_year for d, _ in cash_flows]
+    one = Decimal(1)
+    hundred = Decimal(100)
 
-    def xnpv(r: float) -> float:
-        return sum(a / ((1.0 + r) ** t) for t, a in zip(fractions, amounts, strict=False))
+    def xnpv(r: Decimal) -> Decimal:
+        base = one + r
+        return sum((a / (base**t) for t, a in zip(fractions, amounts, strict=False)), Decimal(0))
 
-    def dxnpv(r: float) -> float:
+    def dxnpv(r: Decimal) -> Decimal:
+        base = one + r
         return sum(
-            -t * a / ((1.0 + r) ** (t + 1.0)) for t, a in zip(fractions, amounts, strict=False)
+            (-t * a / (base ** (t + one)) for t, a in zip(fractions, amounts, strict=False)),
+            Decimal(0),
         )
 
-    r = 0.1
+    r = Decimal("0.1")
     for _ in range(max_iter):
-        f = xnpv(r)
-        df = dxnpv(r)
-        if abs(df) < 1e-12:
+        try:
+            f = xnpv(r)
+            df = dxnpv(r)
+        except (InvalidOperation, ZeroDivisionError, OverflowError):
+            break
+        if abs(df) < Decimal("1e-12"):
             break
         r_next = r - f / df
         if abs(r_next - r) < tol:
-            return r_next * 100.0
+            return r_next * hundred
         r = r_next
-        if r <= -0.99:
-            r = -0.9
+        if r <= Decimal("-0.99"):
+            r = Decimal("-0.9")
 
-    low, high = -0.99, 5.0
-    f_low, f_high = xnpv(low), xnpv(high)
+    low, high = Decimal("-0.99"), Decimal("5.0")
+    try:
+        f_low, f_high = xnpv(low), xnpv(high)
+    except (InvalidOperation, ZeroDivisionError, OverflowError):
+        return None
     if f_low * f_high > 0:
         return None
-    mid = (low + high) / 2.0
+    two = Decimal(2)
+    mid = (low + high) / two
     for _ in range(max_iter):
-        mid = (low + high) / 2.0
+        mid = (low + high) / two
         f_mid = xnpv(mid)
-        if abs(f_mid) < tol or (high - low) / 2.0 < tol:
-            return mid * 100.0
+        if abs(f_mid) < tol or (high - low) / two < tol:
+            return mid * hundred
         if f_low * f_mid < 0:
             high = mid
             f_high = f_mid
         else:
             low = mid
             f_low = f_mid
-    return mid * 100.0
+    return mid * hundred
 
 
 def fills_equity_curve(
@@ -230,77 +241,80 @@ def fills_equity_curve(
 
 
 def curve_metrics(
-    curve: Sequence[dict[str, Any]],
-    capital: float,
+    curve: Sequence[Mapping[str, Any]],
+    capital: Decimal | float | int | str,
     *,
-    cash_inflows: Mapping[Any, float] | None = None,
-    total_invested: float | None = None,
-) -> dict[str, float]:
-    """Final value, total return %, CAGR %, max drawdown % (<= 0) and Sharpe.
+    cash_inflows: Mapping[Any, Decimal | float | int | str] | None = None,
+    total_invested: Decimal | float | int | str | None = None,
+) -> dict[str, Decimal]:
+    """Final value, total return %, CAGR %, max drawdown % (<= 0) and Sharpe as ``Decimal``.
 
-    When ``cash_inflows`` (e.g. SIP deposits) is provided, session returns use Time-Weighted
-    Return (TWR) formulation: ``(V_t - Inflow_t - V_{t-1}) / V_{t-1}`` to avoid false return spikes.
-    ``total_return_pct`` and ``cagr_pct`` use ``total_invested`` when given, which makes
-    ``cagr_pct`` a lump-sum-equivalent rate (as if ``total_invested`` sat at ``capital`` from day
-    one) rather than a true annualized return: with staggered inflows it reads low. The result
-    then also carries ``xirr_pct``, the money-weighted annualized return (Newton-Raphson XIRR
-    over ``capital`` at day one, each inflow, and the final value) that actually reconciles with
-    ``total_return_pct``.
+    Sharpe and drawdown delegate to the wheel's :func:`curve_sharpe_max_drawdown`.
+    When ``cash_inflows`` (e.g. SIP deposits) is provided, Sharpe runs over the
+    Time-Weighted Return (TWR) compounded equity curve and the result also carries
+    ``xirr_pct`` in pure ``Decimal``.
     """
     if not curve:
         raise ValueError("curve_metrics needs at least one point")
-    values = [p["value"] for p in curve]
-    first = dt.date.fromisoformat(curve[0]["date"])
-    last = dt.date.fromisoformat(curve[-1]["date"])
-    years = max((last - first).days, 1) / 365.25
-    invested = total_invested if total_invested is not None else capital
+    values = _curve_values(curve)
+    first = dt.date.fromisoformat(str(curve[0]["date"]))
+    last = dt.date.fromisoformat(str(curve[-1]["date"]))
+    years = Decimal(max((last - first).days, 1)) / Decimal("365.25")
+    cap = _dec(capital)
+    invested = _dec(total_invested) if total_invested is not None else cap
 
-    inflows_by_str: dict[str, float] = {}
+    inflows_by_str: dict[str, Decimal] = {}
     if cash_inflows:
         for k, v in cash_inflows.items():
             date_str = k.isoformat() if isinstance(k, dt.date) else str(k)
-            inflows_by_str[date_str] = float(v)
+            inflows_by_str[date_str] = _dec(v)
 
-    rets = [
-        (values[i] - inflows_by_str.get(curve[i]["date"], 0.0) - values[i - 1]) / values[i - 1]
-        for i in range(1, len(values))
-        if values[i - 1] != 0
-    ]
-    n = len(rets)
-    if n > 1:
-        mean = sum(rets) / n
-        var = sum((r - mean) ** 2 for r in rets) / (n - 1)
-        std = math.sqrt(var)
-        sharpe = (mean / std) * math.sqrt(SESSIONS_PER_YEAR) if std > 0 else 0.0
+    if inflows_by_str:
+        twr_values: list[Decimal] = [Decimal(1)]
+        for i in range(1, len(values)):
+            prev = values[i - 1]
+            if prev != 0:
+                inflow = inflows_by_str.get(str(curve[i]["date"]), Decimal(0))
+                ret = (values[i] - inflow - prev) / prev
+                twr_values.append(twr_values[-1] * (Decimal(1) + ret))
+        sharpe, _ = (
+            curve_sharpe_max_drawdown(twr_values, SESSIONS_PER_YEAR)
+            if len(twr_values) >= 2
+            else (Decimal(0), Decimal(0))
+        )
+        _, dd = (
+            curve_sharpe_max_drawdown(values, SESSIONS_PER_YEAR)
+            if len(values) >= 2
+            else (Decimal(0), Decimal(0))
+        )
     else:
-        sharpe = 0.0
+        sharpe, dd = (
+            curve_sharpe_max_drawdown(values, SESSIONS_PER_YEAR)
+            if len(values) >= 2
+            else (Decimal(0), Decimal(0))
+        )
 
-    peak = values[0]
-    max_dd = 0.0
-    for v in values:
-        peak = max(peak, v)
-        if peak:
-            max_dd = min(max_dd, v / peak - 1.0)
-
+    hundred = Decimal(100)
+    one = Decimal(1)
     net_profit = values[-1] - invested
-    total_return_pct = 100 * (net_profit / invested) if invested > 0 else 0.0
+    total_return_pct = hundred * (net_profit / invested) if invested > 0 else Decimal(0)
     cagr_pct = (
-        100 * ((values[-1] / invested) ** (1 / years) - 1)
+        hundred * ((values[-1] / invested) ** (one / years) - one)
         if invested > 0 and values[-1] > 0
-        else 0.0
+        else Decimal(0)
     )
 
-    out = {
+    out: dict[str, Decimal] = {
         "final_value": values[-1],
         "total_return_pct": total_return_pct,
         "cagr_pct": cagr_pct,
-        "max_drawdown_pct": 100 * max_dd,
+        "max_drawdown_pct": -hundred * dd,
         "sharpe": sharpe,
     }
     if cash_inflows:
-        flows = [(first, -capital)]
+        flows: list[tuple[dt.date, Decimal]] = [(first, -cap)]
         flows += [
-            (k if isinstance(k, dt.date) else dt.date.fromisoformat(str(k)), -float(v))
+            (k if isinstance(k, dt.date) else dt.date.fromisoformat(str(k)), -_dec(v))
             for k, v in cash_inflows.items()
         ]
         flows.append((last, values[-1]))
@@ -309,15 +323,6 @@ def curve_metrics(
         if xirr_pct is not None:
             out["xirr_pct"] = xirr_pct
     return out
-
-
-def _dec(x: Decimal | int | str | float) -> Decimal:
-    """Exact Decimal from a curve value (floats go through ``str`` so 0.1 stays 0.1)."""
-    return x if isinstance(x, Decimal) else Decimal(str(x))
-
-
-def _curve_values(curve: Sequence[Mapping[str, Any]]) -> list[Decimal]:
-    return [_dec(p["value"]) for p in curve]
 
 
 def exposure_metrics(

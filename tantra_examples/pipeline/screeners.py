@@ -11,12 +11,14 @@ from __future__ import annotations
 import datetime as dt
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from tantra_examples.pipeline.base import Step, as_date
 from tantra_examples.pipeline.manifest import manifest, param
 from tantra_examples.pipeline.reporting import (
+    REPORTABLE,
     add_report_columns,
     check_report_columns,
     reportable_beyond,
@@ -28,10 +30,12 @@ from tantra_examples.screening import (
     screen_value_and_dividend,
 )
 from tantra_examples.screening.common import DEFAULT_FISCAL_LAG_DAYS, DEFAULT_MAX_STALE_DAYS
+from tantra_examples.screening.paths import find_screener_db_path
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CatalogPresetScreener",
     "DividendYieldScreener",
     "MultibaggerScreener",
     "ScreenerStep",
@@ -49,12 +53,6 @@ def symbol_parquet_files(catalog_dir: Path, symbol: str) -> list[str]:
     if not sym_dir.is_dir():
         return []
     return [str(f) for f in sorted(sym_dir.glob("*.parquet"))]
-
-
-def _asof_clause(asof: dt.date | None) -> str:
-    if asof is None:
-        return ""
-    return f"WHERE epoch_ms(ts // 1000000)::DATE <= DATE '{asof.isoformat()}'"
 
 
 _MULTIBAGGER_COLUMNS = [
@@ -193,6 +191,122 @@ class ScreenerStep(Step):
         ctx["asof"] = asof
         ctx["catalog_dir"] = catalog_dir
         logger.info("%s: %d candidates as of %s", self.name, len(candidates), asof)
+        return ctx
+
+
+class CatalogPresetScreener(ScreenerStep):
+    """Evaluate a versioned ``tantra-data`` TOML screen preset via ``DuckDbScreenerEvaluator``."""
+
+    name = "catalog_preset_screener"
+
+    def __init__(
+        self,
+        preset_id: str = "relative_value_pe_below_sector_median",
+        asof: str | dt.date | None = None,
+        top: int | None = None,
+        screener_db: Path | str | None = None,
+        catalog_dir: Path | str | None = None,
+        report: Sequence[str] | None = None,
+    ) -> None:
+        super().__init__(asof=asof, top=top, catalog_dir=catalog_dir, report=report)
+        self.preset_id = preset_id
+        self.screener_db = screener_db
+
+    @classmethod
+    def describe(cls) -> dict[str, Any]:
+        return manifest(
+            "screen.catalog_preset",
+            "Catalog screen preset (tantra-data)",
+            "Evaluates a versioned screen preset from tantra_data/catalog_screens/*.toml "
+            "point-in-time against screener_v2.duckdb.",
+            {
+                "preset_id": param(
+                    "str",
+                    "Preset identifier from tantra_data/catalog_screens/*.toml.",
+                    default="relative_value_pe_below_sector_median",
+                ),
+                "asof": param(
+                    "date",
+                    "Evaluation date (YYYY-MM-DD); defaults to the latest session.",
+                    optional=True,
+                ),
+                "top": param(
+                    "int", "Keep only the best N candidates.", optional=True, min=1, step=1
+                ),
+                "screener_db": param("str", "Optional path to screener_v2.duckdb.", optional=True),
+            },
+            "universe",
+            "candidates",
+            requires={"pit": True},
+            adds=["asof_date", "preset_id"],
+            reportable=list(REPORTABLE),
+            tags=["catalog", "screener_v2", "point_in_time"],
+        )
+
+    def _resolve_db_path(self) -> Path:
+        explicit = Path(self.screener_db) if self.screener_db is not None else None
+        db_path = explicit if explicit is not None else find_screener_db_path()
+        if db_path is None or not db_path.is_file():
+            raise FileNotFoundError(
+                "Catalog preset screening requires screener_v2.duckdb. "
+                "Set TANTRA_DATA_DIR or pass screener_db."
+            )
+        return db_path
+
+    def run(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        from tantra_data.domain.screen_catalog import load_screen_catalog
+        from tantra_data.service.screener_v2 import DuckDbScreenerEvaluator
+
+        catalog_dir: Path | None = None
+        try:
+            catalog_dir = self.resolve_catalog_dir()
+        except FileNotFoundError:
+            catalog_dir = None
+
+        asof = as_date(self.asof) or as_date(ctx.get("asof"))
+        if asof is None:
+            if catalog_dir is not None:
+                asof = self.resolve_asof(catalog_dir)
+            else:
+                asof = dt.date(2025, 3, 1)
+
+        presets = {p.id: p for p in load_screen_catalog()}
+        if self.preset_id not in presets:
+            raise ValueError(f"unknown preset_id {self.preset_id!r}; available: {sorted(presets)}")
+        preset = presets[self.preset_id]
+        query = preset.query_with_as_of(asof)
+        if self.top is not None:
+            query = replace(query, limit=int(self.top))
+
+        db_path = self._resolve_db_path()
+        ev = DuckDbScreenerEvaluator(db_path)
+        try:
+            resp = ev.scan(query)
+        finally:
+            ev.close()
+
+        candidates: list[dict[str, Any]] = []
+        for row in resp.rows:
+            item: dict[str, Any] = {
+                "symbol": row.instrument,
+                "asof_date": asof.isoformat(),
+                "preset_id": preset.id,
+            }
+            for k, val in row.metrics.items():
+                item[k] = float(val)
+            candidates.append(item)
+
+        if self.report:
+            candidates = add_report_columns(
+                candidates, self.report, asof, fiscal_lag_days=self.fiscal_lag_days
+            )
+
+        ctx["candidates"] = candidates
+        ctx["symbols"] = [c["symbol"] for c in candidates]
+        ctx["asof"] = asof
+        if catalog_dir is not None:
+            ctx["catalog_dir"] = catalog_dir
+        logger.info("%s (%s): %d candidates as of %s", self.name, preset.id, len(candidates), asof)
         return ctx
 
 
@@ -534,23 +648,31 @@ def latest_close_and_sma(
     files = symbol_parquet_files(catalog_dir, symbol)
     if not files:
         return None
+    params: list[Any] = [files]
+    asof_filter = ""
+    if asof is not None:
+        asof_filter = "WHERE epoch_ms(ts // 1000000)::DATE <= ?::DATE"
+        params.append(asof.isoformat())
+    params.append(int(window))
     query = f"""
     WITH bars AS (
         SELECT epoch_ms(ts // 1000000)::DATE AS d, close
-        FROM read_parquet({files})
-        {_asof_clause(asof)}
+        FROM read_parquet(?, filename=false)
+        {asof_filter}
     ),
-    ranked AS (
+    ordered AS (
         SELECT close,
-               AVG(close) OVER (ORDER BY d ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW)
-                   AS sma,
                ROW_NUMBER() OVER (ORDER BY d DESC) AS rn,
                COUNT(*) OVER () AS n
         FROM bars
     )
-    SELECT close, sma, n FROM ranked WHERE rn = 1
+    SELECT
+        MAX(CASE WHEN rn = 1 THEN close END) AS close,
+        AVG(close) FILTER (WHERE rn <= ?) AS sma,
+        MAX(n) AS n
+    FROM ordered
     """
-    row = duckdb.connect().execute(query).fetchone()
+    row = duckdb.connect().execute(query, params).fetchone()
     if row is None or row[0] is None:
         return None
     return float(row[0]), float(row[1]), int(row[2])
@@ -570,22 +692,28 @@ def average_daily_turnover(
         files.extend(symbol_parquet_files(catalog_dir, symbol))
     if not files:
         return {}
+    params: list[Any] = [files]
+    asof_filter = ""
+    if asof is not None:
+        asof_filter = "WHERE epoch_ms(ts // 1000000)::DATE <= ?::DATE"
+        params.append(asof.isoformat())
+    params.append(int(lookback_days))
     query = f"""
     WITH bars AS (
         SELECT regexp_extract(filename, 'NSE/([^/]+)/', 1) AS sym,
                epoch_ms(ts // 1000000)::DATE AS d,
                close * volume AS turnover
-        FROM read_parquet({files}, filename=true)
-        {_asof_clause(asof)}
+        FROM read_parquet(?, filename=true)
+        {asof_filter}
     ),
     ranked AS (
         SELECT sym, turnover,
                ROW_NUMBER() OVER (PARTITION BY sym ORDER BY d DESC) AS rn
         FROM bars
     )
-    SELECT sym, AVG(turnover) FROM ranked WHERE rn <= {lookback_days} GROUP BY sym
+    SELECT sym, AVG(turnover) FROM ranked WHERE rn <= ? GROUP BY sym
     """
-    return {row[0]: float(row[1]) for row in duckdb.connect().execute(query).fetchall()}
+    return {row[0]: float(row[1]) for row in duckdb.connect().execute(query, params).fetchall()}
 
 
 def realized_volatility(
@@ -602,13 +730,19 @@ def realized_volatility(
         files.extend(symbol_parquet_files(catalog_dir, symbol))
     if not files:
         return {}
+    params: list[Any] = [files]
+    asof_filter = ""
+    if asof is not None:
+        asof_filter = "WHERE epoch_ms(ts // 1000000)::DATE <= ?::DATE"
+        params.append(asof.isoformat())
+    params.append(int(window))
     query = f"""
     WITH bars AS (
         SELECT regexp_extract(filename, 'NSE/([^/]+)/', 1) AS sym,
                epoch_ms(ts // 1000000)::DATE AS d,
                close
-        FROM read_parquet({files}, filename=true)
-        {_asof_clause(asof)}
+        FROM read_parquet(?, filename=true)
+        {asof_filter}
     ),
     seq AS (
         SELECT sym, close, LAG(close) OVER (PARTITION BY sym ORDER BY d) AS prev,
@@ -618,12 +752,12 @@ def realized_volatility(
     rets AS (
         SELECT sym, close / prev - 1.0 AS ret, rn
         FROM seq
-        WHERE prev IS NOT NULL AND prev > 0 AND rn <= {window}
+        WHERE prev IS NOT NULL AND prev > 0 AND rn <= ?
     )
     SELECT sym, stddev_samp(ret) FROM rets GROUP BY sym
     """
     result: dict[str, float] = {}
-    for row in duckdb.connect().execute(query).fetchall():
+    for row in duckdb.connect().execute(query, params).fetchall():
         if row[1] is not None:
             result[row[0]] = float(row[1])
     return result

@@ -42,6 +42,7 @@ from tantra.indicators import Sma
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import print_data_source_banner
 
 __all__ = ["main", "run"]
 
@@ -85,6 +86,7 @@ def run(
     from tantra_examples.synthetic import get_bars_with_source, trending_bars
 
     if synthetic:
+        print_data_source_banner("synthetic")
         bars_list, data_source = trending_bars(symbol, bars), "synthetic"
     else:
         bars_list, data_source = get_bars_with_source(symbol, count=bars)

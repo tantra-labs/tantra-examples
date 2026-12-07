@@ -2,8 +2,7 @@
 
 Hypothesis-driven invariants for the equity-curve statistics in ``tantra_examples.metrics``
 (Sharpe, Sortino, max drawdown) and for first-class position sizing, across synthetic random
-equity curves. These are statistics (floats), not ledger entries: values stay in float
-domain here, per ADR 0011.
+equity curves.
 
 Run fast::
 
@@ -87,12 +86,9 @@ def test_curve_metrics_sharpe_matches_sharpe_ratio(values):
     """curve_metrics['sharpe'] must agree with the standalone sharpe_ratio."""
     capital = 100_000.0
     curve = _curve(values, capital=capital)
-    assert curve_metrics(curve, capital)["sharpe"] == pytest.approx(
-        float(sharpe_ratio(curve)), abs=1e-9
-    )
-    assert curve_metrics(curve, capital)["max_drawdown_pct"] == pytest.approx(
-        float(max_drawdown(curve)), abs=1e-9
-    )
+    m = curve_metrics(curve, capital)
+    assert float(m["sharpe"]) == pytest.approx(float(sharpe_ratio(curve)), abs=1e-9)
+    assert float(m["max_drawdown_pct"]) == pytest.approx(float(max_drawdown(curve)), abs=1e-9)
 
 
 @settings(max_examples=300, deadline=None)

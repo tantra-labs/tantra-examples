@@ -9,22 +9,22 @@ Per workspace rule `.agents/rules/gap-tracking.md`:
 
 | # | Title | Target Scope | Status |
 |---|-------|--------------|--------|
-| [0005](0005-categorized-examples.md) | Categorised Screening, Universe & Rotation Examples | `examples/`, `tantra_examples/` | Proposed — research `docs/research/trendlyne-screener-alerts-mcp.md`; root plan `docs/plans/0010` |
-| [0006](0006-design-review-2026-11.md) | tantra-examples design review (2026-11): runnable CI, wheel-backed harness & Decimal-correct teaching | `tantra_examples/`, `examples/`, `tests/`, CI | Proposed (2026-11-23) — gaps 0009-0012; root plan 0021 |
+| [0006](0006-design-review-2026-11.md) | tantra-examples design review (2026-11): runnable CI, wheel-backed harness & Decimal-correct teaching | `tantra_examples/`, `examples/`, `tests/`, CI | Partial (2026-12-07) — `0010`–`0012`, R1, R3, R4, and `05_deployment.py` fixes done; `0009` + R2 deferred to Wave 4 |
 
 ## Implemented Plans
 
 | # | Title | Target Scope | Implemented In |
-|---|-------|--------------|--------|
+|---|-------|--------------|----------------|
 | 0001 | Example Notebooks for Fincept-Gap-Closing Features | `examples/` | Implemented in commit `552c873` (examples 12–15: portfolio allocation, Black-Scholes Greeks, timeseries forecast, Fama-MacBeth) |
 | 0002 | Staged Port: `honba-examples` → `tantra-examples` | `examples/`, `tantra_examples/`, `tests/` | Implemented in commit `bbfa692` (all 9 stages 0–8 complete; 94 topic scripts, 130 test files) |
-| 0003 | Dismantle `_kernel` — harness rename to `tantra_examples/harness/`, retarget all `_kernel.*` import sites, delete `_kernel/`, gate + follow-on candidates (T13.6–T13.7) | `tantra_examples/`, `examples/`, `tests/`, docs | 2026-11-16: `1acabfb9` (Thrust B rename + delete), `3c2e5ae` (HANDOFF/plan-commit hash); gate verified — `tests/unit` 909 passed / 51 skipped, zero new failures (6 pre-existing `test_06_multi_broker_dispatch` env failures — installed `tantra_adapters` entry points bypass the example's paper fallback), ruff clean, smoke imports 6/6 |
-| 0004 | Data-Provisioning Microservice (download / dummy / Monte-Carlo) — **T15.1–T15.6 shipped 2026-11-16**: `tantra_examples/provision/` (layout + contracts + dummy + monte-carlo + download + server + client + openapi.json + seam), one canonical synthetic source, HTTP microservice with background jobs + cancel, example runtime seam; per-test writers folded; **follow-on same day** — seam wired into `ScreenerCLIExample` (interactive prompt when the catalog is absent), `--data-dir` accepts a data root or catalog dir, missing-catalog message fixed, data-root env var renamed `TANTRA_DATA_DIR` | new service component; `tantra_examples/provision/`, `tests/` | 2026-11-16: `f76428b` (M1), `5cd3897` (M2+M3), `7b98b78` (M4+M5), `36e468f` (M6), seam wiring follow-on; gate — `tests/unit` 1018 passed / 1 skipped (skip = mutual_funds store, tantra-data gap 0023), ruff clean, mypy clean on `provision/` |
+| 0003 | Dismantle `_kernel` — harness rename to `tantra_examples/harness/`, retarget all `_kernel.*` import sites, delete `_kernel/`, gate + follow-on candidates (T13.6–T13.7) | `tantra_examples/`, `examples/`, `tests/`, docs | 2026-11-16: `1acabfb9` (Thrust B rename + delete), `3c2e5ae` (HANDOFF/plan-commit hash); gate verified — `tests/unit` 909 passed / 51 skipped, zero new failures |
+| 0004 | Data-Provisioning Microservice (download / dummy / Monte-Carlo) — **T15.1–T15.6 shipped 2026-11-16**: `tantra_examples/provision/` | new service component; `tantra_examples/provision/`, `tests/` | 2026-11-16: `f76428b` (M1), `5cd3897` (M2+M3), `7b98b78` (M4+M5), `36e468f` (M6) |
+| 0005 | Categorised Screening, Universe & Rotation Examples — added `examples/screening/{09..12}`, `examples/universes/11_midcap_momentum_rotation.py`, `examples/strategies/17_sector_rotation.py`, `chains/catalog_preset_value.toml`; delegated `tantra_examples.universes` to `DuckDbInstrumentMasterStore`; parameterized all DuckDB SQL in `pipeline/` & `screening/` | `examples/`, `tantra_examples/`, `tests/` | 2026-12-07 — `ruff`, `mypy`, and full `pytest` (1224 passed) green |
 
 ## Cleanup note
 
 The former `docs/roadmap/` (`roadmap.md` + `migration-verification.md`) was dismantled
 into `docs/design/` (`architecture.md`, `implementation-record.md`, `code-migration-map.md`),
-`docs/gaps/` (open mirror/stub items 0001–0008), and this index. Completed milestones are
+`docs/gaps/` (open mirror/stub items), and this index. Completed milestones are
 recorded in [`docs/design/implementation-record.md`](../design/implementation-record.md);
 no further roadmap documents exist.

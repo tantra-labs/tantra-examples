@@ -13,6 +13,8 @@ from decimal import Decimal
 from tantra.bar import Bar
 from tantra.instrument import InstrumentId
 
+from tantra_examples.output import print_data_source_banner
+
 IST_OPEN_UTC = dt.time(3, 45)  # 09:15 IST; Parquet daily bars are stamped at the open
 
 
@@ -152,6 +154,7 @@ def get_bars_with_source(
     real = load_real_bars(symbol, exchange=exchange, limit=count)
     if len(real) >= min(count, 10):
         return real, "lakehouse"
+    print_data_source_banner("synthetic")
     return trending_bars(symbol, count), "synthetic"
 
 

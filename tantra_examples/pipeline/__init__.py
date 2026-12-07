@@ -42,6 +42,7 @@ from tantra_examples.pipeline.filters import (
     MarketRegimeFilter,
 )
 from tantra_examples.pipeline.screeners import (
+    CatalogPresetScreener,
     DividendYieldScreener,
     MultibaggerScreener,
     ScreenerStep,
@@ -58,6 +59,7 @@ from tantra_examples.pipeline.sizing import (
 __all__ = [
     "BreakoutSignal",
     "BuyAndHoldSignal",
+    "CatalogPresetScreener",
     "DividendYieldScreener",
     "EqualWeightSizer",
     "FixedSipSizer",

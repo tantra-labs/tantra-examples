@@ -10,10 +10,10 @@ Run::
 
 Pitfalls::
 
-    - The generated unit and Dockerfile run `python -m tantra.session.run`, which does not exist in
-      the tantra package (session is a single module). Under Restart=on-failure the service would
-      restart every 10 seconds without ever trading. Treat the files as a template and set a real
-      entry point.
+    - Generated units validate strategy manifests via
+      ``python -m tantra_strategies.manifest.validate`` and serve the runtime via
+      ``tantra --config ... serve ...``. Treat the generated files as a template
+      and wire your broker credentials and monitoring ports before enabling them.
     - Secrets: .env.template has blank DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN. The real .env must be
       mode 600, owned by the service user and never committed. `COPY . .` bakes it into the image
       unless .dockerignore excludes it, and EnvironmentFile=- means a missing file is silently
@@ -24,8 +24,8 @@ Pitfalls::
       requirements.txt and an image tagged :latest, so a redeploy can change behaviour.
     - Restarts and shutdown: only the default SIGTERM is configured, with no ExecStop or timeout to
       cancel open orders. A restart mid-session must reconcile with the broker, and containers
-      default to UTC, so set TZ or use IST-aware times and add a market-hours guard. strategy_name
-      is validated, since it becomes file names.
+      set TZ=Asia/Kolkata so session times align with IST. strategy_name is validated, since it
+      becomes file names.
 """
 
 from __future__ import annotations
@@ -53,9 +53,11 @@ User={user}
 Group={group}
 WorkingDirectory={workdir}
 Environment=PYTHONPATH={workdir}
-Environment=VYAAPAAR_STRATEGIES_DIR={strategies_dir}
+Environment=TANTRA_STRATEGIES_DIR={strategies_dir}
+Environment=TZ=Asia/Kolkata
 EnvironmentFile=-{env_file}
-ExecStart={python} -m tantra.session.run --config {config_file}
+ExecStartPre={python} -m tantra_strategies.manifest.validate --quiet
+ExecStart=/usr/local/bin/tantra --config {config_file} serve {workdir}/data --addr 127.0.0.1:8000
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal
@@ -85,7 +87,8 @@ services:
     restart: unless-stopped
     environment:
       - PYTHONPATH=/app
-      - VYAAPAAR_STRATEGIES_DIR=/app/strategies
+      - TANTRA_STRATEGIES_DIR=/app/strategies
+      - TZ=Asia/Kolkata
     env_file:
       - .env
     volumes:
@@ -107,9 +110,11 @@ networks:
     driver: bridge
 """
 
-DOCKERFILE = """FROM python:3.11-slim
+DOCKERFILE = (
+    """FROM python:3.11-slim
 
 WORKDIR /app
+ENV TZ=Asia/Kolkata
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -128,8 +133,10 @@ COPY . .
 RUN useradd -m -u 1000 tantra && chown -R tantra:tantra /app
 USER tantra
 
-CMD ["python", "-m", "tantra.session.run", "--config", "config/{strategy_name}.toml"]
 """
+    'CMD ["/usr/local/bin/tantra", "--config", "config/{strategy_name}.toml", '
+    '"serve", "/app/data", "--addr", "0.0.0.0:8000"]\n'
+)
 
 ENV_TEMPLATE = """# Tantra Production Environment
 # Copy to .env and fill in values

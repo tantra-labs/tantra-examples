@@ -38,8 +38,7 @@ from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
 
-from tantra_data.loaders.amfi import AmfiNavLoader
-
+from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 
 __all__ = ["main", "run"]

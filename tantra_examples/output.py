@@ -37,10 +37,12 @@ __all__ = [
     "OutputFormat",
     "OutputOptions",
     "add_output_args",
+    "format_data_source_banner",
     "format_indian",
     "format_inr",
     "print_changes",
     "print_data_notes",
+    "print_data_source_banner",
     "print_equity_summary",
     "print_holdings",
     "print_metrics",
@@ -50,6 +52,23 @@ __all__ = [
     "print_run_header",
     "resolve_output",
 ]
+
+
+def format_data_source_banner(source: str, *, seed: int | None = None) -> str:
+    """Format a one-line banner stating whether lakehouse or synthetic data is used."""
+    suffix = f" (seed={seed})" if seed is not None else ""
+    return f"DATA SOURCE: {source}{suffix}"
+
+
+def print_data_source_banner(
+    source: str,
+    *,
+    seed: int | None = None,
+    out: TextIO | None = None,
+) -> None:
+    """Emit a one-line data-source banner (defaults to ``sys.stderr`` to keep stdout JSON clean)."""
+    stream = sys.stderr if out is None else out
+    print(format_data_source_banner(source, seed=seed), file=stream)
 
 
 @dataclass

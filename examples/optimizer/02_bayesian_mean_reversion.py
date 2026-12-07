@@ -39,6 +39,7 @@ from tantra.base import Strategy
 from tantra.indicators import Rsi
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import print_data_source_banner
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -120,14 +121,14 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     metric_curve = [
         {
             "date": datetime.fromtimestamp(int(c["date"]) / 1e9, tz=UTC).date().isoformat(),
-            # float boundary: curve_metrics takes float series
-            "value": float(c["value"]),
-            "cash": float(c["cash"]),
+            "value": c["value"],
+            "cash": c["cash"],
         }
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, float(CAPITAL))  # float boundary
+    # float boundary: objective scoring expects float metrics
+    metrics = {k: float(v) for k, v in curve_metrics(metric_curve, CAPITAL).items()}
 
     n_trades = sum(1 for f in result.fills if f.side.value == "sell")
 
@@ -244,6 +245,7 @@ def run(
     initial_points: int = 20,
     seed: int = 42,
 ) -> dict[str, Any]:
+    print_data_source_banner("synthetic", seed=seed)
     bars_list = oscillating_bars(
         "RELIANCE", bars, amplitude=60.0, period=50, drift=1.5, noise=20.0, seed=seed
     )

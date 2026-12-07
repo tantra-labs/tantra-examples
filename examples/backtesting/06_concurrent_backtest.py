@@ -124,7 +124,7 @@ def _backtest(bars_list: list, fast: int, slow: int, min_trades: int = 3) -> dic
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, 100_000.0)
+    metrics = {k: float(v) for k, v in curve_metrics(metric_curve, 100_000.0).items()}
     return {
         "fast": fast,
         "slow": slow,

@@ -29,7 +29,7 @@ _native_nse_equity_settlement_days = None
 # Exchange codes served by the India market pack (`nse_bse`).
 INDIA_EXCHANGES: Final[frozenset[str]] = frozenset({"NSE", "BSE"})
 
-# Accepted `kind` values; mirrors the non-index variants of `honba_entities::InstrumentKind`.
+# Accepted `kind` values; mirrors the non-index variants of `tantra_core::InstrumentKind`.
 INSTRUMENT_KINDS: Final[frozenset[str]] = frozenset(
     {"equity", "etf", "bond", "ipo", "future", "option", "fx", "index", "mf"}
 )

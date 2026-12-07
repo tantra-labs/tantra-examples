@@ -1,5 +1,6 @@
 """``StrategyRunner``: drives a strategy and an execution port
-(mirrors ``tantra_strategy::StrategyRunner``).
+(mirrors ``tantra_strategy::StrategyRunner``; Python event-dispatch mirror until Wave 4
+wheel consolidation with :class:`tantra.StrategyRunner`).
 
 Per event ``(event, ts_init)`` (ADR 008, decision 5):
 
@@ -58,7 +59,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import tantra
 from tantra.bar import Bar
@@ -207,6 +208,10 @@ def _overrides(strategy: Strategy, method: str) -> bool:
     return getattr(type(strategy), method) is not getattr(Strategy, method)
 
 
+def _side_name(side: Any) -> str:
+    return str(getattr(side, "name", str(getattr(side, "value", side)).upper()))
+
+
 class StrategyRunner:
     """Binds ``ctx`` (a fresh ``LedgerContext`` by default) to ``strategy`` and runs it.
 
@@ -302,7 +307,8 @@ class StrategyRunner:
         """The live-run guard (ADR 0018 decision 8): ``ValueError`` unless the runner's stage
         was built with both ``max_notional`` and ``order_rate`` (see ``risk_limits``)."""
         limits = self._risk_limits if self._risk is not None else None
-        (limits if limits is not None else _native_attr("RiskLimits")()).require_live()
+        target: Any = limits if limits is not None else _native_attr("RiskLimits")()
+        cast(Any, target).require_live()
 
     def working_exposure(self, instrument_id: InstrumentId, side: OrderSide) -> Decimal:
         """Signed open quantity (``+`` buy, ``-`` sell) of this runner's working orders on
@@ -616,12 +622,13 @@ class StrategyRunner:
             bar_date = datetime.fromtimestamp(ts_ns / 1e9, tz=UTC).strftime("%Y-%m-%d")
         else:
             bar_date = "?"
+        side_label = _side_name(fill.side)
         self.logger.info(
             "order_filled: ts_event=%s order_id=%s symbol=%s side=%s qty=%s px=%.4f cost=%.4f",
             bar_date,
             fill.order_id or "?",
             fill.instrument_id.symbol,
-            fill.side.name,
+            side_label,
             fill.quantity,
             fill.price,
             fill.costs.to_major(),
@@ -630,7 +637,7 @@ class StrategyRunner:
                 "ts_event": bar_date,
                 "order_id": fill.order_id,
                 "symbol": fill.instrument_id.symbol,
-                "side": fill.side.name,
+                "side": side_label,
                 "last_qty": fill.quantity,
                 "last_px": fill.price,
                 "cost": fill.costs.to_major(),

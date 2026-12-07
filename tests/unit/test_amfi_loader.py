@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from tantra.coverage import CoverageRecord, CoverageStatus, DateInterval
 from tantra.store import ParquetBarStore
-from tantra_data.loaders.amfi import EXCHANGE, AmfiNavLoader, NavRow, nav_bars
+from tantra_data.loaders.amfi import EXCHANGE, NavRow, nav_bars
+
+from tantra_examples.amfi import AmfiCategoryUnavailableError, AmfiNavLoader
 
 CODE = "120503"
 DAYS = [dt.date(2025, 6, 2), dt.date(2025, 6, 3), dt.date(2025, 6, 4), dt.date(2025, 6, 5)]
@@ -16,7 +19,7 @@ DAYS = [dt.date(2025, 6, 2), dt.date(2025, 6, 3), dt.date(2025, 6, 4), dt.date(2
 
 @pytest.fixture
 def loader(tmp_path: Path) -> AmfiNavLoader:
-    rows = [NavRow(CODE, "fund", 100.0 + i, d) for i, d in enumerate(DAYS)]
+    rows = [NavRow(CODE, "fund", Decimal(100 + i), d) for i, d in enumerate(DAYS)]
     ParquetBarStore(tmp_path).append(
         CoverageRecord(
             exchange=EXCHANGE,
@@ -35,7 +38,7 @@ def loader(tmp_path: Path) -> AmfiNavLoader:
 def test_load_returns_the_publication_dates(loader: AmfiNavLoader) -> None:
     points = loader.load(CODE, start=DAYS[0], end=DAYS[-1])
     assert [p.date for p in points][:3] == DAYS[:3]
-    assert [p.nav for p in points][:3] == [100.0, 101.0, 102.0]
+    assert [p.nav for p in points][:3] == [Decimal("100"), Decimal("101"), Decimal("102")]
 
 
 def test_end_date_is_inclusive(loader: AmfiNavLoader) -> None:
@@ -47,4 +50,9 @@ def test_end_date_is_inclusive(loader: AmfiNavLoader) -> None:
 def test_latest_nav_is_the_last_publication(loader: AmfiNavLoader) -> None:
     latest = loader.latest_nav(CODE)
     assert latest is not None
-    assert (latest.date, latest.nav) == (DAYS[-1], 103.0)
+    assert (latest.date, latest.nav) == (DAYS[-1], Decimal("103"))
+
+
+def test_load_category_raises_explicit_unavailable_error(loader: AmfiNavLoader) -> None:
+    with pytest.raises(AmfiCategoryUnavailableError, match="gap 0012"):
+        loader.load_category("Equity:Large Cap")

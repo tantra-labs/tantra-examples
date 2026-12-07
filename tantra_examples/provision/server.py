@@ -1,4 +1,10 @@
-"""HTTP microservice for the Tantra data-provisioning library (plan 0004, T15.5)."""
+"""Example-only HTTP data-provisioning service (plan 0004, T15.5).
+
+This FastAPI application demonstrates an async job wrapper around
+:func:`tantra_examples.provision.provision` for local learning and testing.
+It is **example-only, non-production code** (no auth, no persistence, in-memory
+``JobStore``); canonical data ingestion lives in ``tantra-data``.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,8 @@ import concurrent.futures
 import datetime as dt
 import threading
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -129,11 +137,21 @@ class ProvisionRequestIn(BaseModel):
             raise ValueError(f"unknown mode: {value}") from None
 
 
+@asynccontextmanager
+async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        executor = getattr(app.state, "executor", None)
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+
 def create_app(store: JobStore | None = None) -> fastapi.FastAPI:
     """Build the FastAPI application exposing the provision HTTP endpoints."""
     if store is None:
         store = JobStore()
-    app = fastapi.FastAPI(title="tantra-provision")
+    app = fastapi.FastAPI(title="tantra-provision", lifespan=_lifespan)
     app.state.store = store
     app.state.executor = concurrent.futures.ThreadPoolExecutor()
 

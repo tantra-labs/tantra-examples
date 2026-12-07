@@ -67,17 +67,19 @@ def test_deterministic_across_two_runs(example):
 def test_main_writes_same_json_to_out_and_stdout(example, tmp_path, capsys):
     out = tmp_path / "monte_carlo.json"
     assert example.main(["--out", str(out), "--synthetic", "--offsets", "0", "5", "10"]) == 0
-    stdout = capsys.readouterr().out
+    captured = capsys.readouterr()
     file_json = json.loads(out.read_text())
-    stdout_json = json.loads(stdout)
+    stdout_json = json.loads(captured.out)
     assert file_json == stdout_json
+    assert "DATA SOURCE: synthetic" in captured.err
 
 
 def test_main_happy_path_returns_zero(example, capsys, tmp_path):
     out = tmp_path / "monte_carlo.json"
     assert example.main(["--out", str(out), "--synthetic", "--offsets", "0", "5", "10"]) == 0
-    stdout = capsys.readouterr().out
-    assert "Start-date Monte Carlo" in stdout
+    captured = capsys.readouterr()
+    assert "Start-date Monte Carlo" in captured.out
+    assert "DATA SOURCE: synthetic" in captured.err
 
 
 def test_cv_and_drawdown_spread_computed(example):

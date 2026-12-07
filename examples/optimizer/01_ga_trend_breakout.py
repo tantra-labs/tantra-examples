@@ -43,6 +43,7 @@ from tantra.optimizer import (
 )
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import print_data_source_banner
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -89,7 +90,7 @@ class SmaTrendFollowing(Strategy):
         position = self.position(bar.instrument_id)
 
         # Entry: fast SMA crosses above slow SMA AND RSI > threshold (trend confirmation)
-        if position <= 0 and fast_val > slow_val and float(rsi_val) > self.rsi_threshold:
+        if position <= 0 and fast_val > slow_val and rsi_val > Decimal(self.rsi_threshold):
             qty = int(self.capital // bar.close)
             if qty > 0:
                 self.buy(bar.instrument_id, qty)
@@ -140,14 +141,14 @@ def _evaluate(bars_list: list, params: dict[str, Any]) -> dict[str, Any]:
     metric_curve = [
         {
             "date": datetime.fromtimestamp(int(c["date"]) / 1e9, tz=UTC).date().isoformat(),
-            # float boundary: curve_metrics takes float series
-            "value": float(c["value"]),
-            "cash": float(c["cash"]),
+            "value": c["value"],
+            "cash": c["cash"],
         }
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, float(CAPITAL))  # float boundary
+    # float boundary: objective scoring expects float metrics
+    metrics = {k: float(v) for k, v in curve_metrics(metric_curve, CAPITAL).items()}
 
     # Count trades
     n_trades = sum(1 for f in result.fills if f.side.value == "sell")
@@ -190,6 +191,7 @@ def run(
     seed: int = 42,
 ) -> dict[str, Any]:
     rng = random.Random(seed)
+    print_data_source_banner("synthetic", seed=seed)
 
     # Generate synthetic bars with trend + noise
     bars_list = oscillating_bars(

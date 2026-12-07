@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ def example():
     return module
 
 
-def _seed(tmp_path: Path, scheme: str, navs: dict[dt.date, float]) -> None:
+def _seed(tmp_path: Path, scheme: str, navs: dict[dt.date, Decimal]) -> None:
     rows = [NavRow(scheme, "fund", nav, d) for d, nav in sorted(navs.items())]
     first, last = rows[0].date, rows[-1].date
     ParquetBarStore(tmp_path).append(
@@ -53,9 +54,9 @@ def test_optimal_weights_sum_to_one_and_respect_bounds(example, tmp_path, monkey
     monkeypatch.setenv("TANTRA_DATA_DIR", str(tmp_path))
     start = dt.date(2024, 1, 1)
     days = [start + dt.timedelta(days=i) for i in range(60)]
-    _seed(tmp_path, "AAA", {d: 100.0 * (1.01**i) for i, d in enumerate(days)})
-    _seed(tmp_path, "BBB", {d: 100.0 * (1.002**i) for i, d in enumerate(days)})
-    _seed(tmp_path, "CCC", {d: 100.0 * (0.999**i) for i, d in enumerate(days)})
+    _seed(tmp_path, "AAA", {d: Decimal(f"{100.0 * (1.01**i):.4f}") for i, d in enumerate(days)})
+    _seed(tmp_path, "BBB", {d: Decimal(f"{100.0 * (1.002**i):.4f}") for i, d in enumerate(days)})
+    _seed(tmp_path, "CCC", {d: Decimal(f"{100.0 * (0.999**i):.4f}") for i, d in enumerate(days)})
     out = example.run(
         schemes=["AAA", "BBB", "CCC"],
         start=start,

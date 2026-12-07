@@ -24,7 +24,7 @@ def test_run_loads_the_mcp_schema(example):
     result = example.run()
     assert set(result) == {"schema_path", "comment", "tool_count", "tools"}
     assert result["tool_count"] == len(result["tools"])
-    assert result["comment"] is not None and "honba-codegen" in result["comment"]
+    assert result["comment"] is not None and "codegen" in result["comment"]
 
 
 def test_each_tool_has_name_description_readonly_and_schemas(example):

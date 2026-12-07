@@ -278,13 +278,17 @@ def simulate(
     exposure = {
         k: float(v) for k, v in exposure_metrics(result.equity_curve, traded_notional).items()
     }
-    result.metrics = {
-        **curve_metrics(
+    c_metrics = {
+        k: float(v)
+        for k, v in curve_metrics(
             result.equity_curve,
             capital,
             cash_inflows=cash_inflows,
             total_invested=total_invested,
-        ),
+        ).items()
+    }
+    result.metrics = {
+        **c_metrics,
         "n_rebalances": n_rebalances,
         "total_fees": total_fees,
         "turnover": exposure["turnover"],

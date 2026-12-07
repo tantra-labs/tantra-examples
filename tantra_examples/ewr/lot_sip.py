@@ -209,12 +209,15 @@ def simulate_lot_sip(
 
     from tantra_examples.metrics import curve_metrics, exposure_metrics
 
-    c_metrics = curve_metrics(
-        result.equity_curve,
-        float(initial_corpus),
-        cash_inflows=cash_inflows,
-        total_invested=float(total_invested),
-    )
+    c_metrics = {
+        k: float(v)
+        for k, v in curve_metrics(
+            result.equity_curve,
+            float(initial_corpus),
+            cash_inflows=cash_inflows,
+            total_invested=float(total_invested),
+        ).items()
+    }
     exposure = {
         k: float(v) for k, v in exposure_metrics(result.equity_curve, traded_notional).items()
     }

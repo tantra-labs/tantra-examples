@@ -7,7 +7,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from tantra_examples.screening.common import DEFAULT_MAX_STALE_DAYS, stale_price_sql
+from tantra_examples.screening.common import DEFAULT_MAX_STALE_DAYS, stale_price_filter
+from tantra_examples.universes import resolve_universe
 
 logger = logging.getLogger(__name__)
 
@@ -17,15 +18,11 @@ __all__ = ["screen_swing_setups"]
 _GRADE_RANK = {"A+": 4, "A": 3, "B": 2, "C": 1}
 
 
-def _universe_symbols(universe: str) -> list[str] | None:
+def _universe_symbols(universe: str, as_of: dt.date | None = None) -> list[str] | None:
     """Symbols to restrict the scan to, or ``None`` for "every symbol dir in the catalog"."""
     if universe == "all":
         return None
-    if universe == "nifty50":
-        from tantra.markets.india.universes import resolve_universe
-
-        return [instrument.symbol for instrument in resolve_universe("nifty50")]
-    raise ValueError(f"unknown --universe {universe!r}; expected 'nifty50' or 'all'")
+    return [instrument.symbol for instrument in resolve_universe(universe, as_of=as_of)]
 
 
 def screen_swing_setups(
@@ -50,9 +47,10 @@ def screen_swing_setups(
 
     Distilled from startrader.com's "How to Select Stocks for Swing Trading in India": scan a
     top-down universe (default Nifty50, ``--universe nifty50``; ``all`` scans every symbol
-    directory in the catalog), require a liquid, rising, moderate-volatility name that is either
-    breaking out to a new 20-day high on a volume surge, or pulling back to a rising 20/50-day
-    moving average, and reject gap-downs. Gates (a symbol must pass ALL):
+    directory in the catalog; any index in ``instrument_master.duckdb`` resolves point-in-time),
+    require a liquid, rising, moderate-volatility name that is either breaking out to a new 20-day
+    high on a volume surge, or pulling back to a rising 20/50-day moving average, and reject
+    gap-downs. Gates (a symbol must pass ALL):
 
     1. Staleness: last bar within ``max_stale_days`` of ``asof_date`` (delisted/suspended guard).
     2. Liquidity: 20-day average daily traded value (``close * volume``) >= ``min_adtv``.
@@ -74,23 +72,44 @@ def screen_swing_setups(
     ``min_grade``, matching the gate-then-rank-then-filter order the other screeners use.
 
     A symbol whose last bar is more than ``max_stale_days`` calendar days before ``asof_date`` is
-    skipped entirely (see ``stale_price_sql``); ``None`` or ``0`` disables that check.
+    skipped entirely (see ``stale_price_filter``); ``None`` or ``0`` disables that check.
     """
     import duckdb
 
-    symbols = _universe_symbols(universe)
+    symbols = _universe_symbols(universe, as_of=asof_date)
     if symbols is not None and not symbols:
         return []
 
     catalog_glob = str(catalog_dir / "*" / "*.parquet")
     lookback_start = (asof_date - dt.timedelta(days=lookback_days)).isoformat()
     asof_str = asof_date.isoformat()
-    universe_filter = (
-        "AND symbol IN (" + ", ".join(f"'{s}'" for s in symbols) + ")"
-        if symbols is not None
-        else ""
-    )
-    max_price_filter = f"AND close <= {max_price}" if max_price and max_price > 0 else ""
+
+    params: dict[str, Any] = {
+        "catalog_glob": catalog_glob,
+        "lookback_start": lookback_start,
+        "asof": asof_str,
+        "min_vol_surge": float(min_vol_surge),
+        "pullback_pct": float(pullback_pct),
+        "min_adtv": float(min_adtv),
+        "min_price": float(min_price),
+        "min_atr_pct": float(min_atr_pct),
+        "max_atr_pct": float(max_atr_pct),
+        "min_rs_excess": float(min_rs_excess),
+        "max_gap_down_pct": float(max_gap_down_pct),
+    }
+
+    universe_filter = ""
+    if symbols is not None:
+        params["symbols"] = symbols
+        universe_filter = "AND list_contains($symbols, symbol)"
+
+    max_price_filter = ""
+    if max_price and max_price > 0:
+        params["max_price"] = float(max_price)
+        max_price_filter = "AND close <= $max_price"
+
+    stale_sql, stale_params = stale_price_filter(asof_date, max_stale_days, "bar_date")
+    params.update(stale_params)
 
     con = duckdb.connect()
 
@@ -100,30 +119,30 @@ def screen_swing_setups(
             regexp_extract(filename, 'NSE/([^/]+)/', 1) as symbol,
             epoch_ms(ts // 1000000)::DATE as bar_date,
             open, high, low, close, volume
-        FROM read_parquet('{catalog_glob}', filename=true)
-        WHERE bar_date >= '{lookback_start}' AND bar_date <= '{asof_str}'
+        FROM read_parquet($catalog_glob, filename=true)
+        WHERE bar_date >= $lookback_start::DATE AND bar_date <= $asof::DATE
           {universe_filter}
     ),
     win AS (
         SELECT
             symbol, bar_date, open, high, low, close, volume,
             LAG(close) OVER (PARTITION BY symbol ORDER BY bar_date) as prev_close,
-                        AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 19
-            PRECEDING AND CURRENT ROW) as sma20,
-                        AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 49
-            PRECEDING AND CURRENT ROW) as sma50,
-                        AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 69
-            PRECEDING AND 20 PRECEDING) as sma50_prior,
-                        AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 29
-            PRECEDING AND 10 PRECEDING) as sma20_prior,
-                        MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 20
-            PRECEDING AND 1 PRECEDING) as high20_prior,
-                        AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 20
-            PRECEDING AND 1 PRECEDING) as vol20_baseline,
-                        AVG(close * volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS
-            BETWEEN 19 PRECEDING AND CURRENT ROW) as adtv20,
-                        MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 9
-            PRECEDING AND CURRENT ROW) as recent_low10,
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 19
+                PRECEDING AND CURRENT ROW) as sma20,
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 49
+                PRECEDING AND CURRENT ROW) as sma50,
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 69
+                PRECEDING AND 20 PRECEDING) as sma50_prior,
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 29
+                PRECEDING AND 10 PRECEDING) as sma20_prior,
+            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 20
+                PRECEDING AND 1 PRECEDING) as high20_prior,
+            AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 20
+                PRECEDING AND 1 PRECEDING) as vol20_baseline,
+            AVG(close * volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS
+                BETWEEN 19 PRECEDING AND CURRENT ROW) as adtv20,
+            MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 9
+                PRECEDING AND CURRENT ROW) as recent_low10,
             NTH_VALUE(close, 21) OVER (
                 PARTITION BY symbol ORDER BY bar_date DESC ROWS BETWEEN CURRENT ROW AND 20 FOLLOWING
             ) as close_20ago,
@@ -137,8 +156,8 @@ def screen_swing_setups(
     ),
     atr AS (
         SELECT *,
-                        AVG(tr) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 13
-            PRECEDING AND CURRENT ROW) as atr14
+            AVG(tr) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 13
+                PRECEDING AND CURRENT ROW) as atr14
         FROM tr_calc
     ),
     asof_rows AS (
@@ -151,10 +170,10 @@ def screen_swing_setups(
             (close / close_20ago - 1.0) * 100 as ret_20d,
             GREATEST(0.0, (prev_close - open) / NULLIF(prev_close, 0) * 100) as gap_down_pct,
             volume / NULLIF(vol20_baseline, 0) as vol_surge,
-                        (close >= high20_prior AND volume / NULLIF(vol20_baseline, 0) >=
-            {min_vol_surge}) as breakout_flag,
+            (close >= high20_prior AND volume / NULLIF(vol20_baseline, 0) >=
+                $min_vol_surge) as breakout_flag,
             (
-                close <= sma20 * (1 + {pullback_pct} / 100.0)
+                close <= sma20 * (1 + $pullback_pct / 100.0)
                 AND close >= sma20 * 0.98
                 AND sma20 >= sma20_prior
             ) as pullback_flag
@@ -163,22 +182,22 @@ def screen_swing_setups(
     benched AS (
         SELECT
             *,
-                        ((close / close_20ago - 1.0) * 100) - AVG((close / close_20ago - 1.0) *
-            100) OVER () as rs_excess
+            ((close / close_20ago - 1.0) * 100) - AVG((close / close_20ago - 1.0) *
+                100) OVER () as rs_excess
         FROM scored
     ),
     gated AS (
         SELECT *
         FROM benched
         WHERE 1=1
-          {stale_price_sql(asof_date, max_stale_days, "bar_date")}
-          AND adtv20 >= {min_adtv}
-          AND close >= {min_price}
+          {stale_sql}
+          AND adtv20 >= $min_adtv
+          AND close >= $min_price
           {max_price_filter}
-          AND atr_pct BETWEEN {min_atr_pct} AND {max_atr_pct}
+          AND atr_pct BETWEEN $min_atr_pct AND $max_atr_pct
           AND close > sma50 AND sma50 >= sma50_prior
-          AND rs_excess > {min_rs_excess}
-          AND gap_down_pct <= {max_gap_down_pct}
+          AND rs_excess > $min_rs_excess
+          AND gap_down_pct <= $max_gap_down_pct
           AND (breakout_flag OR pullback_flag)
     )
     SELECT
@@ -205,9 +224,9 @@ def screen_swing_setups(
                     CASE
                         WHEN atr_pct BETWEEN 2.0 AND 3.5 THEN 15.0
                         WHEN atr_pct < 2.0 THEN
-                            15.0 * (atr_pct - {min_atr_pct}) / NULLIF(2.0 - {min_atr_pct}, 0.0)
+                            15.0 * (atr_pct - $min_atr_pct) / NULLIF(2.0 - $min_atr_pct, 0.0)
                         ELSE
-                            15.0 * ({max_atr_pct} - atr_pct) / NULLIF({max_atr_pct} - 3.5, 0.0)
+                            15.0 * ($max_atr_pct - atr_pct) / NULLIF($max_atr_pct - 3.5, 0.0)
                     END,
                     0.0), 0.0), 15.0)
                 + CASE
@@ -223,7 +242,7 @@ def screen_swing_setups(
     ORDER BY score DESC, rs_excess DESC
     """
 
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, params).fetchall()
     columns = [d[0] for d in con.description]
     con.close()
 

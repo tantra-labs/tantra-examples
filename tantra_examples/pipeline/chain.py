@@ -39,6 +39,7 @@ from tantra_examples.pipeline.filters import (
     MarketRegimeFilter,
 )
 from tantra_examples.pipeline.screeners import (
+    CatalogPresetScreener,
     DividendYieldScreener,
     MultibaggerScreener,
     ValueScreener,
@@ -58,6 +59,7 @@ __all__ = [
 ]
 
 _CLASSES: tuple[type[Step], ...] = (
+    CatalogPresetScreener,
     MultibaggerScreener,
     ValueScreener,
     DividendYieldScreener,

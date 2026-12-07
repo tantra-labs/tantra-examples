@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.options import OptionKind, bs_price
@@ -41,68 +42,80 @@ from tantra_examples.cli import add_out_arg, emit_json, make_parser
 
 __all__ = ["main", "run"]
 
+_ZERO = Decimal("0")
+
+
+def _d(val: Decimal | float | int | str) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
 
 def run(
     underlying: str = "NIFTY",
     expiry: dt.date | None = None,
-    spot_at_entry: float = 24000.0,
-    put_short_strike: float = 23500.0,
-    put_long_strike: float = 23300.0,
-    call_short_strike: float = 24500.0,
-    call_long_strike: float = 24700.0,
+    spot_at_entry: Decimal | float = Decimal("24000"),
+    put_short_strike: Decimal | float = Decimal("23500"),
+    put_long_strike: Decimal | float = Decimal("23300"),
+    call_short_strike: Decimal | float = Decimal("24500"),
+    call_long_strike: Decimal | float = Decimal("24700"),
     days_to_expiry: int = 7,
     iv: float = 0.15,
     lot_size: int = 50,
 ) -> dict[str, Any]:
     expiry = expiry or dt.date(2024, 12, 26)
+    spot_d = _d(spot_at_entry)
+    ps_d = _d(put_short_strike)
+    pl_d = _d(put_long_strike)
+    cs_d = _d(call_short_strike)
+    cl_d = _d(call_long_strike)
     tau = days_to_expiry / 365.0
     r = 0.07
 
-    # Premiums for each leg (all short positions)
-    put_short = bs_price(OptionKind.PUT, spot_at_entry, put_short_strike, tau, iv, r)
-    put_long = bs_price(OptionKind.PUT, spot_at_entry, put_long_strike, tau, iv, r)
-    call_short = bs_price(OptionKind.CALL, spot_at_entry, call_short_strike, tau, iv, r)
-    call_long = bs_price(OptionKind.CALL, spot_at_entry, call_long_strike, tau, iv, r)
+    # Premiums for each leg (all short positions; bs_price returns exact Decimal).
+    put_short = bs_price(OptionKind.PUT, float(spot_d), float(ps_d), tau, iv, r)
+    put_long = bs_price(OptionKind.PUT, float(spot_d), float(pl_d), tau, iv, r)
+    call_short = bs_price(OptionKind.CALL, float(spot_d), float(cs_d), tau, iv, r)
+    call_long = bs_price(OptionKind.CALL, float(spot_d), float(cl_d), tau, iv, r)
 
     # Net credit = premium received - premium paid
     net_credit = (put_short - put_long) + (call_short - call_long)
 
     # Spread widths
-    put_width = put_short_strike - put_long_strike
-    call_width = call_long_strike - call_short_strike
+    put_width = ps_d - pl_d
+    call_width = cl_d - cs_d
+    lot_d = Decimal(lot_size)
 
-    max_loss = max(put_width, call_width) * lot_size - net_credit * lot_size
-    max_profit = net_credit * lot_size
+    max_loss = (max(put_width, call_width) - net_credit) * lot_d
+    max_profit = net_credit * lot_d
 
     # Breakevens
-    lower_breakeven = put_short_strike - net_credit
-    upper_breakeven = call_short_strike + net_credit
+    lower_breakeven = ps_d - net_credit
+    upper_breakeven = cs_d + net_credit
 
     # P&L at expiry
     pnl_zones = []
-    for spot_at_expiry in [
-        spot_at_entry - 800,
-        spot_at_entry - 500,
-        spot_at_entry - 300,
-        put_short_strike,
-        spot_at_entry,
-        call_short_strike,
-        spot_at_entry + 300,
-        spot_at_entry + 500,
-        spot_at_entry + 800,
-    ]:
-        put_short_payoff = max(0.0, put_short_strike - spot_at_expiry)
-        put_long_payoff = max(0.0, put_long_strike - spot_at_expiry)
-        call_short_payoff = max(0.0, spot_at_expiry - call_short_strike)
-        call_long_payoff = max(0.0, spot_at_expiry - call_long_strike)
+    for spot_exp in (
+        spot_d - Decimal("800"),
+        spot_d - Decimal("500"),
+        spot_d - Decimal("300"),
+        ps_d,
+        spot_d,
+        cs_d,
+        spot_d + Decimal("300"),
+        spot_d + Decimal("500"),
+        spot_d + Decimal("800"),
+    ):
+        put_short_payoff = max(_ZERO, ps_d - spot_exp)
+        put_long_payoff = max(_ZERO, pl_d - spot_exp)
+        call_short_payoff = max(_ZERO, spot_exp - cs_d)
+        call_long_payoff = max(_ZERO, spot_exp - cl_d)
 
-        put_pnl = (put_short - put_long - put_short_payoff + put_long_payoff) * lot_size
-        call_pnl = (call_short - call_long - call_short_payoff + call_long_payoff) * lot_size
+        put_pnl = (put_short - put_long - put_short_payoff + put_long_payoff) * lot_d
+        call_pnl = (call_short - call_long - call_short_payoff + call_long_payoff) * lot_d
         total_pnl = put_pnl + call_pnl
 
         pnl_zones.append(
             {
-                "spot_at_expiry": spot_at_expiry,
+                "spot_at_expiry": spot_exp,
                 "put_leg_pnl": put_pnl,
                 "call_leg_pnl": call_pnl,
                 "total_pnl": total_pnl,
@@ -113,20 +126,20 @@ def run(
         "config": {
             "underlying": underlying,
             "expiry": expiry.isoformat(),
-            "spot_at_entry": spot_at_entry,
-            "put_short_strike": put_short_strike,
-            "put_long_strike": put_long_strike,
-            "call_short_strike": call_short_strike,
-            "call_long_strike": call_long_strike,
+            "spot_at_entry": spot_d,
+            "put_short_strike": ps_d,
+            "put_long_strike": pl_d,
+            "call_short_strike": cs_d,
+            "call_long_strike": cl_d,
             "days_to_expiry": days_to_expiry,
             "iv": iv,
             "lot_size": lot_size,
         },
         "legs": {
-            "put_short": {"strike": put_short_strike, "premium": put_short},
-            "put_long": {"strike": put_long_strike, "premium": put_long},
-            "call_short": {"strike": call_short_strike, "premium": call_short},
-            "call_long": {"strike": call_long_strike, "premium": call_long},
+            "put_short": {"strike": ps_d, "premium": put_short},
+            "put_long": {"strike": pl_d, "premium": put_long},
+            "call_short": {"strike": cs_d, "premium": call_short},
+            "call_long": {"strike": cl_d, "premium": call_long},
         },
         "iron_condor": {
             "net_credit": net_credit,
@@ -143,12 +156,12 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--underlying", type=str, default="NIFTY")
-    parser.add_argument("--expiry", type=lambda s: dt.date.fromisoformat(s), default=None)
-    parser.add_argument("--spot", type=float, default=24000.0)
-    parser.add_argument("--put-short", type=float, default=23500.0)
-    parser.add_argument("--put-long", type=float, default=23300.0)
-    parser.add_argument("--call-short", type=float, default=24500.0)
-    parser.add_argument("--call-long", type=float, default=24700.0)
+    parser.add_argument("--expiry", type=dt.date.fromisoformat, default=None)
+    parser.add_argument("--spot", type=Decimal, default=Decimal("24000"))
+    parser.add_argument("--put-short", type=Decimal, default=Decimal("23500"))
+    parser.add_argument("--put-long", type=Decimal, default=Decimal("23300"))
+    parser.add_argument("--call-short", type=Decimal, default=Decimal("24500"))
+    parser.add_argument("--call-long", type=Decimal, default=Decimal("24700"))
     parser.add_argument("--days-to-expiry", type=int, default=7)
     parser.add_argument("--iv", type=float, default=0.15)
     parser.add_argument("--lot-size", type=int, default=50)

@@ -14,9 +14,13 @@ Point-in-time screener CLI tools for composable Unix pipeline chaining.
 | 06 | `06_run_chain.py`                       | —                                                | Run a screen > filter > size > execute chain from TOML                   |
 | 07 | `07_mutual_fund_screener.py`            | —                                                | Mutual funds with equity holdings lookthrough                            |
 | 08 | `08_swing_ap_setup_screener.py`         | Swing trading                                   | "A+ setup" scan (breakout/pullback, relative strength)                   |
+| 09 | `09_sector_relative_value.py`           | Sector-relative valuation / ROCE                | Compare PE, PB, or ROCE strictly against sector peer median (`screener_v2`) |
+| 10 | `10_ma_cross_by_index.py`               | Index-scoped moving-average crossover           | PIT index membership (`resolve_universe`) + `crosses_above` / `crosses_below` |
+| 11 | `11_qvm_buckets.py`                     | QVM bucket scoring & transitions                | Pure-Decimal Quality/Value/Momentum percentiles, 8-cell combo labels, transition flags |
+| 12 | `12_catalog_browse.py`                  | Screen catalog browser & runner                 | List canonical TOML presets offline or run `--preset <id> --run`         |
 
-`chains/` holds 3 worked chain TOMLs — `fundamentals.toml`, `multibagger_fundamentals.toml`,
-`quality_value.toml` — run with `06_run_chain.py --chain chains/<name>.toml`.
+`chains/` holds 4 worked chain TOMLs — `fundamentals.toml`, `multibagger_fundamentals.toml`,
+`quality_value.toml`, `catalog_preset_value.toml` — run with `06_run_chain.py --chain chains/<name>.toml`.
 
 ## Common Options
 
@@ -283,6 +287,15 @@ python examples/screening/08_swing_ap_setup_screener.py --asof 2024-06-01 --min-
 
 ---
 
+## Screeners 9–12: `screener_v2`, QVM & TOML Preset Catalog
+
+- `09_sector_relative_value.py` — compares `pe`, `pb`, or `roce` strictly against each stock's sector median via `DuckDbScreenerEvaluator`.
+- `10_ma_cross_by_index.py` — combines PIT `resolve_universe(index, as_of=...)` with `SMA50` / `SMA200` `crosses_above` (`golden`) and `crosses_below` (`death`).
+- `11_qvm_buckets.py` — evaluates `compute_qvm_scores` (`Decimal` percentile ranks, 8-cell combo labels, per-factor contributions, and transition flags).
+- `12_catalog_browse.py` — browses canonical TOML presets from `tantra_data.domain.screen_catalog` offline or executes a `--preset <id> --run`.
+
+---
+
 ## Chains from a file (`06_run_chain.py`)
 
 `06_run_chain.py` runs the pipeline steps (`tantra_examples.pipeline`) from a TOML file. Each
@@ -313,7 +326,7 @@ uses = "size.equal_weight"
 | `--data-dir PATH` | Override catalog directory |
 | `--out FILE` | Also write the full JSON result here |
 
-Step ids: `screen.multibagger`, `screen.value`, `screen.dividend_yield`,
+Step ids: `screen.multibagger`, `screen.value`, `screen.dividend_yield`, `screen.catalog_preset`,
 `filter.fundamental_quality`, `filter.market_regime`, `filter.liquidity`, `size.fixed_sip`,
 `size.equal_weight`, `size.inverse_volatility`, `execute.sip_backtest`. The Graham and net-net
 screeners (04, 05) are not pipeline steps yet. Chains may also name tantra-strategies catalog ids

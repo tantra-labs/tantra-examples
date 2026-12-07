@@ -120,14 +120,15 @@ def add_report_columns(
     params: list[Any] = []
     for cand in candidates:
         params += [cand["symbol"], float(cand["close"])]
+    params.extend([cutoff, cutoff])
     query = f"""
     WITH px(symbol, close) AS (VALUES {values}),
     ratios AS (
-                SELECT symbol, fiscal_date, roce_pct, roe_pct, debt_to_equity,
-        operating_margin_pct, net_margin_pct,
+        SELECT symbol, fiscal_date, roce_pct, roe_pct, debt_to_equity,
+               operating_margin_pct, net_margin_pct,
                eps, free_cash_flow, stockholders_equity
         FROM fund.financial_ratios
-        WHERE fiscal_date <= '{cutoff}' AND (period_type = 'FY' OR period_type IS NULL)
+        WHERE fiscal_date <= ?::DATE AND (period_type = 'FY' OR period_type IS NULL)
         QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
     ),
     stmt AS (
@@ -136,7 +137,7 @@ def add_report_columns(
             MAX(CASE WHEN line_item = 'Common Stock Dividend Paid' THEN value END) AS div_common,
             MAX(CASE WHEN line_item = 'Diluted Average Shares' THEN value END) AS shares
         FROM fund.financial_statements
-        WHERE fiscal_date <= '{cutoff}' AND (period_type = 'FY' OR period_type IS NULL)
+        WHERE fiscal_date <= ?::DATE AND (period_type = 'FY' OR period_type IS NULL)
         GROUP BY symbol, fiscal_date
     ),
     s AS (
@@ -151,7 +152,7 @@ def add_report_columns(
     LEFT JOIN s ON p.symbol = s.symbol
     """
     con = duckdb.connect()
-    con.execute(f"ATTACH '{db}' AS fund (READ_ONLY)")
+    con.execute("ATTACH ? AS fund (READ_ONLY)", [str(db)])
     found = {row[0]: row[1:] for row in con.execute(query, params).fetchall()}
     out: list[dict[str, Any]] = []
     for cand in candidates:

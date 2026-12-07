@@ -1,4 +1,4 @@
-"""Tests for the provision HTTP microservice and client (plan 0004, T15.5)."""
+"""tests/unit/test_provision_server.py: Provision HTTP microservice and client tests (plan 0004)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ DATA_DIR_ENV = "TANTRA_DATA_DIR"
 TERMINAL_STATUSES = ("done", "skipped", "failed")
 POLL_DEADLINE_S = 2.0
 POLL_INTERVAL_S = 0.01
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _wait_terminal(fetch: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -37,6 +38,27 @@ def test_health() -> None:
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_no_committed_openapi_copy_and_schema_matches_routes() -> None:
+    assert not (REPO_ROOT / "tantra_examples" / "provision" / "openapi.json").exists()
+    app = create_app()
+    schema = app.openapi()
+    assert schema["info"]["title"] == "tantra-provision"
+    assert set(schema["paths"]) == {
+        "/provision",
+        "/provision/jobs/{job_id}",
+        "/provision/jobs/{job_id}/cancel",
+        "/health",
+    }
+
+
+def test_lifespan_shuts_down_executor() -> None:
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert not app.state.executor._shutdown
+    assert app.state.executor._shutdown
 
 
 def test_provision_dummy_returns_202_then_done(

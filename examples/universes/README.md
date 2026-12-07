@@ -38,6 +38,7 @@ registered universe and the workspace has no member list (it never invents one).
 |    |                                     |                                                    | rebalance; zero-copy Arrow reads over the Parquet lakehouse      |
 | 10 | `10_alpha30_lot_sip_backtest.py`   | `Alpha30LotSipExample` (`EqualWeightLotSip`)       | Whole-share dynamic lot-sized SIP (`L * sum(P_i)` / 30 / `P_i`), |
 |    |                                     |                                                    | `--duration 2y` / `--no-of-sip 10`, shared `ewr` reporting       |
+| 11 | `11_midcap_momentum_rotation.py`   | PIT `resolve_universe` + DuckDB momentum ranking   | Rebalance Nifty Midcap 150 strictly point-in-time across reconstitution dates |
 
 ## Running them
 
@@ -56,6 +57,7 @@ python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --sip-period 1
 python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --sip-period 2m --duration 2y --no-of-sip 10
 python examples/universes/10_alpha30_lot_sip_backtest.py --lots 5 --duration 2y \
     --sweep-lots 2,3,4,5,6 --sweep-periods 1w,2w,1m,3m
+python examples/universes/11_midcap_momentum_rotation.py --rebalance-dates 2024-11-29,2025-02-28 --top 2
 pytest tests/unit -q -k "table_output or 08_adds_sells or 08_settlement or 09_alpha30_cross_sectional or 10_alpha30_lot_sip"
 ```
 
@@ -84,6 +86,14 @@ reports match `08_alpha30_union_ewr_backtest.py`:
    `--no-of-sip` installments (e.g. `10`), continuing cashless rebalances for the rest of
    the horizon, and render the shared **Rebalance Schedule**, **Metrics**, and
    **Equity curve** report.
+
+### 11 — Point-in-Time Midcap Momentum Rotation
+
+`11_midcap_momentum_rotation.py` resolves `NIFTY_MIDCAP_150` via
+`tantra_examples.universes.resolve_universe(..., as_of=reb_date)` (backed by
+`DuckDbInstrumentMasterStore`) on each rebalance date so delisted or demoted constituents drop
+out automatically without survivorship leakage, then ranks active members by exact `Decimal`
+trailing close returns.
 
 ## 01 – 03  Core concepts
 

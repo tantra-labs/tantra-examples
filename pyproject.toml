@@ -25,9 +25,9 @@ dev = [
     "ruff>=0.4.0",
     "mypy>=1.8.0",
     "hypothesis>=6.0.0",
+    "duckdb>=1.0.0",
 ]
-# Staged-port honba-examples extras (plan 0002); optional at runtime (D7):
-# ported modules lazy-import these and degrade gracefully when absent.
+# Optional extras (lazy-imported at runtime so examples degrade gracefully when absent).
 ai = [
     "optuna>=3.0.0",
     "scipy>=1.10.0",
@@ -42,6 +42,10 @@ mutual-funds = [
 ]
 screening = [
     "duckdb>=1.0.0",
+]
+provision = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.29.0",
 ]
 
 [tool.setuptools.packages.find]

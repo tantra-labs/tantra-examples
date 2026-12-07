@@ -9,6 +9,7 @@ import pytest
 
 from tantra_examples.pipeline import (
     BreakoutSignal,
+    CatalogPresetScreener,
     DividendYieldScreener,
     EqualWeightSizer,
     FixedSipSizer,
@@ -22,6 +23,7 @@ from tantra_examples.pipeline import (
 )
 
 STEPS = [
+    CatalogPresetScreener,
     MultibaggerScreener,
     ValueScreener,
     DividendYieldScreener,

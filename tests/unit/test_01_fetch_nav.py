@@ -12,12 +12,14 @@ from tantra.coverage import CoverageRecord, CoverageStatus, DateInterval
 from tantra.store import ParquetBarStore
 from tantra_data.loaders.amfi import EXCHANGE, NavRow, nav_bars
 
+from tantra_examples.amfi import AmfiCategoryUnavailableError
+
 _PATH = Path(__file__).resolve().parents[2] / "examples" / "mutual_funds" / "01_fetch_nav.py"
 CODE = "120503"
 NAVS = {
-    dt.date(2025, 1, 2): 100.0,
-    dt.date(2025, 1, 3): 101.0,
-    dt.date(2025, 1, 6): 102.5,
+    dt.date(2025, 1, 2): Decimal("100.0"),
+    dt.date(2025, 1, 3): Decimal("101.0"),
+    dt.date(2025, 1, 6): Decimal("102.5"),
 }
 
 
@@ -30,7 +32,7 @@ def example():
     return module
 
 
-def _seed(tmp_path: Path, navs: dict[dt.date, float]) -> None:
+def _seed(tmp_path: Path, navs: dict[dt.date, Decimal]) -> None:
     rows = [NavRow(CODE, "fund", nav, d) for d, nav in sorted(navs.items())]
     first, last = rows[0].date, rows[-1].date
     ParquetBarStore(tmp_path).append(
@@ -65,6 +67,12 @@ def test_run_with_latest_returns_the_last_seeded_nav(example, tmp_path, monkeypa
     assert out["scheme"] == CODE
     assert Decimal(out["nav_point"]["nav"]) == Decimal("102.5")
     assert out["nav_point"]["date"] == "2025-01-06"
+
+
+def test_run_with_category_raises_unavailable(example, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("TANTRA_DATA_DIR", str(tmp_path))
+    with pytest.raises(AmfiCategoryUnavailableError, match="gap 0012"):
+        example.run(category="Equity:Large Cap")
 
 
 def test_run_without_scheme_or_category_raises(example, tmp_path, monkeypatch) -> None:

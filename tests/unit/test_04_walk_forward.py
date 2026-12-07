@@ -89,10 +89,11 @@ def test_main_writes_same_json_to_out_and_stdout(example, tmp_path, capsys):
         )
         == 0
     )
-    stdout = capsys.readouterr().out
+    captured = capsys.readouterr()
     file_json = json.loads(out.read_text())
-    stdout_json = json.loads(stdout)
+    stdout_json = json.loads(captured.out)
     assert file_json == stdout_json
+    assert "DATA SOURCE: synthetic" in captured.err
 
 
 def test_main_happy_path_returns_zero(example, capsys):
@@ -102,7 +103,9 @@ def test_main_happy_path_returns_zero(example, capsys):
         )
         == 0
     )
-    assert "Walk-forward" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "Walk-forward" in captured.out
+    assert "DATA SOURCE: synthetic" in captured.err
 
 
 def test_rolling_window_option(example):

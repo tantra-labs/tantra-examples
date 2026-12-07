@@ -1,4 +1,4 @@
-"""The strategy manifest: Python mirror of ``honba_strategy::StrategyManifest`` (E0-S8, E4-S2).
+"""The strategy manifest: Python mirror of ``tantra_strategy::StrategyManifest`` (E0-S8, E4-S2).
 
 A manifest is data, not behaviour: the strategy's name, a digest of its source, the
 universe it may trade, what it subscribes to, its driving timeframe and the number of
@@ -11,7 +11,9 @@ omitted, ``universe`` externally tagged as ``{"named": ...}`` or ``{"explicit": 
 ``validate_manifest`` raises :class:`ManifestError` with the same codes as Rust's
 ``ManifestError`` variants.
 
-``warmup_bars`` is enforced by :class:`tantra.strategies.runner.StrategyRunner`.
+``warmup_bars`` is enforced by :class:`tantra_examples.harness.runner.StrategyRunner`
+(and the wheel's :class:`tantra.StrategyRunner`). For catalog metadata/promotion
+manifests see ``tantra_strategies.manifest.StrategyManifest``.
 """
 # ruff: noqa: E501
 
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import (
     BaseModel,
@@ -38,8 +40,7 @@ if TYPE_CHECKING:
 
 # ``STRATEGY_API_VERSION`` is not exposed by the compiled wheel (gap
 # ``0006-tantra-wheel-kernel-domain-surface``); pinned here from the owning engine's
-# ``manifest.rs`` (the former native stand-in pinned the same ``"1.0.0"``; the package
-# was renamed to ``tantra_examples.harness`` under root plan 0006 T13 Thrust B).
+# ``manifest.rs``.
 STRATEGY_API_VERSION = "1.0.0"
 
 __all__ = [
@@ -210,12 +211,7 @@ class ParameterSpec(_Strict):
 
 
 def _parameter_to_spec(parameter: Parameter) -> ParameterSpec:
-    """Convert a ``Parameter`` (``tantra.base``) to a ``ParameterSpec``.
-
-    The wheel ``Parameter`` does not expose ``to_spec()`` yet (gap
-    ``0006-tantra-wheel-kernel-domain-surface``), so the spec is built from its
-    declared attributes directly; a kernel-side ``to_spec()`` wins when present.
-    """
+    """Convert a ``Parameter`` (``tantra.base``) to a ``ParameterSpec``."""
     to_spec = getattr(parameter, "to_spec", None)
     if to_spec is not None:
         return to_spec()
@@ -248,13 +244,14 @@ def param_range_to_schema(
 
 
 class StrategyManifest(_Strict):
-    """A verified, hashable description of a strategy, ready to run.
+    """A verified, hashable description of a kernel strategy, ready to run.
 
     ``graph_hash`` and ``sidecar`` are **Python-only** provenance fields (ADR 0029, D16): the
     digest of the canonical ``StrategyGraph`` JSON a generated strategy came from, and the
     optional ``.strategy.json`` path beside it. They are deliberately **absent from the Rust
     serde shape** (``manifest.rs`` is untouched and rejects unknown fields), so
     :meth:`to_json_dict` strips them; only the Python control plane reads them.
+    For the strategy catalog SDK manifest see ``tantra_strategies.manifest.StrategyManifest``.
     """
 
     api_version: str
@@ -399,8 +396,7 @@ def sweep_space_from_manifest(
     from tantra.base import Strategy
 
     if isinstance(manifest, type) and issubclass(manifest, Strategy):
-        strategy_cls = cast("type[Strategy]", manifest)
-        params = strategy_cls.hyperparameters()
+        params = manifest.hyperparameters()
         return {k: p.discrete_values() for k, p in params.items()}
     if isinstance(manifest, Strategy):
         params = manifest.hyperparameters()

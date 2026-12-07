@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -15,10 +16,10 @@ _PATH = Path(__file__).resolve().parents[2] / "examples" / "mutual_funds" / "02_
 CODE = "120503"
 # 2025-06-07 is a Saturday (no NAV); 2025-06-09 is the next publication.
 NAVS = {
-    dt.date(2025, 6, 5): 100.0,
-    dt.date(2025, 6, 6): 110.0,
-    dt.date(2025, 6, 9): 120.0,
-    dt.date(2025, 6, 10): 130.0,
+    dt.date(2025, 6, 5): Decimal("100.0"),
+    dt.date(2025, 6, 6): Decimal("110.0"),
+    dt.date(2025, 6, 9): Decimal("120.0"),
+    dt.date(2025, 6, 10): Decimal("130.0"),
 }
 
 
@@ -31,7 +32,7 @@ def example():
     return module
 
 
-def _write(tmp_path: Path, navs: dict[dt.date, float]) -> Path:
+def _write(tmp_path: Path, navs: dict[dt.date, Decimal]) -> Path:
     rows = [NavRow(CODE, "fund", nav, d) for d, nav in sorted(navs.items())]
     first, last = rows[0].date, rows[-1].date
     ParquetBarStore(tmp_path).append(
@@ -62,12 +63,15 @@ def test_non_publication_day_buys_the_next_nav_not_a_past_one(example, tmp_path)
     (leg,) = out["legs"]
     assert leg["sip_date"] == "2025-06-07"
     assert leg["effective_date"] == "2025-06-09"  # Saturday order is processed Monday
-    assert leg["nav"] == 120.0
-    assert leg["units"] == pytest.approx(10.0)
+    assert leg["nav"] == Decimal("120.0")
+    assert leg["units"] == Decimal("10")
 
 
 def test_sip_with_no_later_nav_is_skipped_not_filled_at_a_stale_price(example, tmp_path) -> None:
-    data = _write(tmp_path, {dt.date(2025, 6, 5): 100.0, dt.date(2025, 6, 6): 110.0})
+    data = _write(
+        tmp_path,
+        {dt.date(2025, 6, 5): Decimal("100.0"), dt.date(2025, 6, 6): Decimal("110.0")},
+    )
     out = example.run(
         scheme=CODE,
         monthly=1000.0,

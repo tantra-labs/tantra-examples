@@ -33,10 +33,10 @@ def test_parses_every_well_formed_row_and_skips_the_header_and_blank_lines():
     assert rows[0] == NavRow(
         code="100001",
         name="Sample Flexi Cap Fund - Growth",
-        nav=123.4567,
+        nav=Decimal("123.4567"),
         date=dt.date(2025, 6, 2),
     )
-    assert rows[1].nav == 89.1011
+    assert rows[1].nav == Decimal("89.1011")
 
 
 def test_a_publication_without_data_rows_parses_to_nothing():
@@ -106,7 +106,7 @@ def test_rows_come_back_sorted_by_code_then_date():
 def test_rows_are_frozen():
     row = parse_navall(NAVALL)[0]
     with pytest.raises(dataclasses.FrozenInstanceError):
-        row.nav = 0.0  # type: ignore[misc]
+        row.nav = Decimal("0")  # type: ignore[misc]
 
 
 def test_nav_bars_are_stamped_at_the_documented_session_open():
@@ -121,8 +121,8 @@ def test_nav_bars_carry_the_nav_as_flat_ohlc_with_no_volume():
     assert len(bars) == len(rows)
     for row, bar in zip(rows, bars, strict=True):
         assert bar.instrument_id == InstrumentId(row.code, "AMFI")
-        assert (bar.open, bar.high, bar.low, bar.close) == (Decimal(str(row.nav)),) * 4
-        assert bar.volume == 0.0
+        assert (bar.open, bar.high, bar.low, bar.close) == (row.nav,) * 4
+        assert bar.volume == Decimal("0")
 
 
 def test_the_bars_of_a_publication_keep_its_order():

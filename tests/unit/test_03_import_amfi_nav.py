@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -121,14 +122,15 @@ def test_every_scheme_reports_its_series_and_change(report):
     growth = schemes["100001"]
     assert growth["name"] == "Sample Flexi Cap Fund - Growth"
     assert growth["dates"] == [D1, D2]
-    assert growth["navs"] == [123.4567, 124.1]
-    assert growth["first"] == 123.4567 and growth["last"] == 124.1
-    assert growth["change_pct"] == round((124.1 - 123.4567) / 123.4567 * 100, 4)
-    assert growth["change_pct"] > 0
-    assert schemes["100002"]["change_pct"] < 0
-    assert schemes["100002"]["navs"] == [89.1011, 88.75]
+    assert growth["navs"] == ["123.4567", "124.1000"]
+    assert growth["first"] == "123.4567" and growth["last"] == "124.1000"
+    expected_pct = round((Decimal("124.1000") - Decimal("123.4567")) / Decimal("123.4567") * 100, 4)
+    assert Decimal(growth["change_pct"]) == expected_pct
+    assert Decimal(growth["change_pct"]) > 0
+    assert Decimal(schemes["100002"]["change_pct"]) < 0
+    assert schemes["100002"]["navs"] == ["89.1011", "88.7500"]
     assert schemes["100003"]["dates"] == [D2]  # its first NAV was the missing one
-    assert schemes["100003"]["change_pct"] == 0.0
+    assert Decimal(schemes["100003"]["change_pct"]) == Decimal("0")
 
 
 def test_the_stored_nav_bars_are_flat_and_stamped_at_the_session_open(report, store_dir):
@@ -138,7 +140,7 @@ def test_the_stored_nav_bars_are_flat_and_stamped_at_the_session_open(report, st
     assert [_utc_date(bar.ts) for bar in bars] == [D1, D2]
     for bar in bars:
         assert bar.open == bar.high == bar.low == bar.close
-        assert bar.volume == 0.0
+        assert bar.volume == Decimal("0")
         assert bar.ts == session_ts(dt.date.fromisoformat(_utc_date(bar.ts)))
 
 

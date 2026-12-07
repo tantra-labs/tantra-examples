@@ -11,7 +11,7 @@ from tantra_examples.screening.common import (
     DEFAULT_FISCAL_LAG_DAYS,
     DEFAULT_MAX_STALE_DAYS,
     fiscal_cutoff,
-    stale_price_sql,
+    stale_price_filter,
 )
 from tantra_examples.screening.paths import find_duckdb_path
 
@@ -58,47 +58,56 @@ def screen_multibaggers(
     asof_str = asof_date.isoformat()
     cutoff_str = fiscal_cutoff(asof_date, fiscal_lag_days)
 
-    con = duckdb.connect()
-    if db_path:
-        con.execute(f"ATTACH '{db_path}' AS fund (READ_ONLY)")
-
-    fund_join = (
-        f"""
-        LEFT JOIN fund.companies c ON m.symbol = c.symbol
-        LEFT JOIN (
-            SELECT symbol, roce_pct, debt_to_equity
-            FROM fund.financial_ratios
-            WHERE fiscal_date <= '{cutoff_str}'
-              AND (period_type = 'FY' OR period_type IS NULL)
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
-        ) r ON m.symbol = r.symbol
-        """
-        if db_path
-        else ""
-    )
-
-    max_ret_filter = (
-        f"AND ((m.close / m.close_1y) - 1.0) * 100 <= {max_return_1y}"
-        if max_return_1y is not None
-        else ""
-    )
     if min_roce is not None and not db_path:
         # ROCE cannot be verified without the fundamentals lakehouse: no symbol can
         # clear the floor, so the screen is empty (it never silently ignores the gate).
         return []
+
+    con = duckdb.connect()
+    if db_path:
+        con.execute("ATTACH ? AS fund (READ_ONLY)", [str(db_path)])
+
+    params: dict[str, Any] = {
+        "catalog_glob": catalog_glob,
+        "train_start": train_start,
+        "asof": asof_str,
+        "min_return_1y": float(min_return_1y),
+        "neg_max_pct_from_high": -abs(float(max_pct_from_high)),
+    }
+
+    if db_path:
+        params["cutoff"] = cutoff_str
+        fund_join = """
+        LEFT JOIN fund.companies c ON m.symbol = c.symbol
+        LEFT JOIN (
+            SELECT symbol, roce_pct, debt_to_equity
+            FROM fund.financial_ratios
+            WHERE fiscal_date <= $cutoff::DATE
+              AND (period_type = 'FY' OR period_type IS NULL)
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
+        ) r ON m.symbol = r.symbol
+        """
+    else:
+        fund_join = ""
+
+    max_ret_filter = ""
+    if max_return_1y is not None:
+        params["max_return_1y"] = float(max_return_1y)
+        max_ret_filter = "AND ((m.close / m.close_1y) - 1.0) * 100 <= $max_return_1y"
+
     # "missing debt/equity fails unless allow_missing" must be defined before the
     # debt_gate below references it (same block, kept adjacent for clarity).
     null_de_sql = "r.debt_to_equity IS NULL OR " if allow_missing else ""
-    roce_gate = (
-        f"AND ({'r.roce_pct IS NULL OR ' if allow_missing else ''}r.roce_pct >= {min_roce})"
-        if min_roce is not None
-        else ""
-    )
-    debt_gate = (
-        f"AND ({null_de_sql}r.debt_to_equity <= {max_debt_to_equity})"
-        if db_path and max_debt_to_equity is not None
-        else ""
-    )
+    null_roce_sql = "r.roce_pct IS NULL OR " if allow_missing else ""
+    roce_gate = ""
+    if min_roce is not None:
+        params["min_roce"] = float(min_roce)
+        roce_gate = f"AND ({null_roce_sql}r.roce_pct >= $min_roce)"
+
+    debt_gate = ""
+    if db_path and max_debt_to_equity is not None:
+        params["max_debt_to_equity"] = float(max_debt_to_equity)
+        debt_gate = f"AND ({null_de_sql}r.debt_to_equity <= $max_debt_to_equity)"
 
     # DuckDB's least() ignores NULLs, so a missing ROCE must be mapped to 0 points explicitly.
     roce_points_sql = (
@@ -107,58 +116,66 @@ def screen_multibaggers(
         else "7.5"
     )
 
+    stale_sql, stale_params = stale_price_filter(asof_date, max_stale_days, "m.bar_date")
+    params.update(stale_params)
+
+    limit_sql = ""
+    if top and top > 0:
+        params["top"] = int(top)
+        limit_sql = "LIMIT $top"
+
     query = f"""
     WITH bars AS (
-        SELECT 
+        SELECT
             regexp_extract(filename, 'NSE/([^/]+)/', 1) as symbol,
             epoch_ms(ts // 1000000)::DATE as bar_date,
             close, high, low, volume
-        FROM read_parquet('{catalog_glob}', filename=true)
-        WHERE bar_date >= '{train_start}' AND bar_date <= '{asof_str}'
+        FROM read_parquet($catalog_glob, filename=true)
+        WHERE bar_date >= $train_start::DATE AND bar_date <= $asof::DATE
     ),
     prices AS (
-        SELECT 
+        SELECT
             symbol, bar_date, close, high, low, volume,
-            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 49 PRECEDING 
-            AND CURRENT ROW) 
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 49 PRECEDING
+            AND CURRENT ROW)
             as sma50,
-            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 199 PRECEDING 
-            AND CURRENT ROW) 
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 199 PRECEDING
+            AND CURRENT ROW)
             as sma200,
-            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 219 PRECEDING 
-            AND 20 PRECEDING) 
+            AVG(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 219 PRECEDING
+            AND 20 PRECEDING)
             as sma200_prior,
-            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING 
-            AND CURRENT ROW) 
+            MAX(high) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251 PRECEDING
+            AND CURRENT ROW)
             as high52,
-            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 
-            UNBOUNDED PRECEDING AND CURRENT ROW) 
+            FIRST_VALUE(close) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN
+            UNBOUNDED PRECEDING AND CURRENT ROW)
             as first_train_close,
-            NTH_VALUE(close, 252) OVER (PARTITION BY symbol ORDER BY bar_date DESC ROWS BETWEEN 
-            CURRENT ROW AND 251 FOLLOWING) 
+            NTH_VALUE(close, 252) OVER (PARTITION BY symbol ORDER BY bar_date DESC ROWS BETWEEN
+            CURRENT ROW AND 251 FOLLOWING)
             as close_1y,
-            NTH_VALUE(close, 63) OVER (PARTITION BY symbol ORDER BY bar_date DESC ROWS BETWEEN 
-            CURRENT ROW AND 62 FOLLOWING) 
+            NTH_VALUE(close, 63) OVER (PARTITION BY symbol ORDER BY bar_date DESC ROWS BETWEEN
+            CURRENT ROW AND 62 FOLLOWING)
             as close_3m,
-            AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 19 PRECEDING 
-            AND CURRENT ROW) 
+            AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 19 PRECEDING
+            AND CURRENT ROW)
             as vol20,
-            AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 199 PRECEDING 
-            AND CURRENT ROW) 
+            AVG(volume) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 199 PRECEDING
+            AND CURRENT ROW)
             as vol200,
             ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY bar_date DESC) as rn,
             COUNT(*) OVER (PARTITION BY symbol ORDER BY bar_date) as bar_count
         FROM bars
     ),
     metrics AS (
-        SELECT 
+        SELECT
             symbol, bar_date, close, sma50, sma200, sma200_prior, high52, first_train_close,
             coalesce(close_1y, first_train_close) as close_1y,
             coalesce(close_3m, close) as close_3m,
             vol20, vol200, rn, bar_count
         FROM prices
     )
-    SELECT 
+    SELECT
         m.symbol,
         {"coalesce(c.company_name, m.symbol)" if db_path else "m.symbol"} as company_name,
         round(m.close, 2) as asof_close,
@@ -182,21 +199,21 @@ def screen_multibaggers(
     FROM metrics m
     {fund_join}
     WHERE m.rn = 1 AND m.bar_count >= 252
-      {stale_price_sql(asof_date, max_stale_days, "m.bar_date")}
+      {stale_sql}
       AND m.close >= m.sma50
       AND m.sma50 >= m.sma200
       AND m.sma200 >= m.sma200_prior
       AND m.close >= m.close_3m
-      AND ((m.close / m.close_1y) - 1.0) * 100 >= {min_return_1y}
-      AND ((m.close / m.high52) - 1.0) * 100 >= -{abs(max_pct_from_high)}
+      AND ((m.close / m.close_1y) - 1.0) * 100 >= $min_return_1y
+      AND ((m.close / m.high52) - 1.0) * 100 >= $neg_max_pct_from_high
       {max_ret_filter}
       {roce_gate}
       {debt_gate}
     ORDER BY mb_score DESC, ret_3m DESC, vol_surge DESC
-    {f"LIMIT {top}" if top and top > 0 else ""}
+    {limit_sql}
     """
 
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, params).fetchall()
     candidates: list[dict[str, Any]] = []
     for r in rows:
         candidates.append(

@@ -19,10 +19,7 @@ here means deleting the mirrored code and re-pointing consumers.
 
 | # | Title | Severity | Status | Plan |
 | :--- | :--- | :--- | :--- | :--- |
-| [0009](0009-ci-installs-wheel-and-siblings.md) | CI installs neither the wheel nor the sibling packages | high | open | [0006](../plans/0006-design-review-2026-11.md) |
-| [0010](0010-metrics-float-and-wheel-duplication.md) | `metrics.py` float metrics duplicate the wheel | medium | open | [0006](../plans/0006-design-review-2026-11.md) |
-| [0011](0011-provision-server-deps-and-openapi-copy.md) | `provision` server undeclared deps and OpenAPI copy | medium | open | [0006](../plans/0006-design-review-2026-11.md) |
-| [0012](0012-backtest-float-fills.md) | `backtest.py` float fills and two engines | medium | open | [0006](../plans/0006-design-review-2026-11.md) |
+| [0009](0009-ci-installs-wheel-and-siblings.md) | CI installs neither the wheel nor the sibling packages | high | open (deferred to Wave 4) | [0006](../plans/0006-design-review-2026-11.md) |
 
 ## Closed Gaps
 
@@ -36,24 +33,10 @@ here means deleting the mirrored code and re-pointing consumers.
 | 0006 | tantra-wheel-kernel-domain-surface — the Decimal-canonical wheel kernel-domain layer shipped (money/position/trade/instrument/entities, bar, tick, order, order_state, execution, indicators, base/context, declarative, portfolio_strategy, wire, store, backtest sims); the 166-file `_kernel` mirror's kernel-domain portion deleted; every `_kernel.*` consumer retargeted to the wheel; `[[tool.mypy.overrides]]` dropped | 2026-11-15 (ex 0006 closure; tantra-ffi wheel commits, tantra-examples closure `2684d34` etc.) |
 | 0007 | tantra-adapters-framework-surface — wheel `tantra.adapters` shipped; `_kernel/adapters/` (13 modules) deleted; consumers retargeted | 2026-11-15 (ex 0007 closure; tantra-ffi + tantra-examples) |
 | 0008 | runtime-session-surface — wheel `tantra.backtest.session` shipped (`Tantra.backtest` next-open fills, India delivery costs, T+1 settlement); wheel `algo_analytics` retargeted; `_kernel/session.py` deleted | 2026-11-15 (ex 0008 closure; tantra-ffi + tantra-examples) |
+| 0010 | `metrics.py` float metrics duplicate the wheel — `curve_metrics`, `_xirr`, `exposure_metrics`, `sharpe_ratio`, `sortino_ratio`, `max_drawdown` converted to pure `Decimal` delegating to wheel `curve_sharpe_max_drawdown`; optimizer examples `01`/`02` accumulate `Decimal` P&L; `test_metrics_decimal.py` + `test_metrics_property.py` passing | 2026-12-07 (Plan `0006` Phase B) |
+| 0011 | `provision` server undeclared deps and OpenAPI copy — declared `[project.optional-dependencies] provision` (`fastapi`, `uvicorn`) + `duckdb` in `dev`; marked `provision/server.py` example-only with lifespan shutdown; deleted hand-committed `provision/openapi.json` and added schema drift test in `tests/unit/test_provision_server.py` | 2026-12-07 (Plan `0006` Phases A & B) |
+| 0012 | `backtest.py` float fills and two engines — converted `FillRecord.{quantity,price}` and `OrderEvent.quantity` to pure `Decimal`; delegated `nse_equity_delivery_fill_cost` to `tantra.markets.india.costs`; removed stale `honba` graft comments; verified via `tests/unit/test_backtest_parity.py` | 2026-12-07 (Plan `0006` Phase B) |
 
 Status values: `open` (mirror/stub is live in this repo; filing doc exists) ·
 `closed` (owner shipped; the gap doc is deleted with the mirror's removal — see the
 closing commit).
-
-As of 2026-11-15, the 8-gap dependency cascade rooted in the 166-file `_kernel` mirror is
-resolved: **all 8 gaps are closed** — the `_kernel` mirror is fully dismantled. The
-remaining `_kernel/` files were only the shared example harness
-(`calendar`, `config`, `evaluator`, `greeks`, `loader`, `log`, `manifest`, `option`,
-`portfolio`, `ports`, `risk`, `runner`, `service`, `testing`) — all built on the wheel,
-with the cascade root unblocked; the harness survivors were renamed to
-`tantra_examples/harness/` under plan 0003 (root plan 0006, T13 Thrust B). **Retained harness (ex 0004)**: `output.py`, `screener_cli.py` and
-`cli.py` are example-harness modules that stay on top of the wheel surfaces — only their
-imports were retargeted to `tantra.display` / `tantra.cli.data`; they are not kernel
-mirrors. **Ownership (ex 0003)**: the screener
-catalog/coverage surface landed in the **wheel** (`tantra.screener`, tantra-ffi) because
-`tantra.ai` (gap 0002) needs it without a `tantra_data` dependency; the AMFI/NSE loaders and
-the Decimal quantity parser landed in **tantra-data** (`tantra_data.loaders.*` +
-`tantra_data.domain.quantity`).
-
-Per gap doc template: status · what is stubbed/mirrored · why · how to close it.

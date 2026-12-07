@@ -51,6 +51,7 @@ from tantra.indicators import Sma
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.metrics import curve_metrics
+from tantra_examples.output import print_data_source_banner
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -63,9 +64,14 @@ class SmaMonteCarlo(Strategy):
 
     def __init__(self, fast: int = 10, slow: int = 30, capital: float = 100_000.0) -> None:
         super().__init__()
+        self._fast_period = fast
+        self._slow_period = slow
         self.capital = capital
         self.fast = Sma(fast)
         self.slow = Sma(slow)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> SmaMonteCarlo:
+        return SmaMonteCarlo(fast=self._fast_period, slow=self._slow_period, capital=self.capital)
 
     def on_bar(self, bar, ctx: Any = None) -> None:
         fast_val = self.fast.update(bar.close)
@@ -116,7 +122,7 @@ def _evaluate_replay(bars_list: list, strategy: Strategy) -> tuple[float, float]
         for c in curve
     ]
 
-    metrics = curve_metrics(metric_curve, 100_000.0)
+    metrics = {k: float(v) for k, v in curve_metrics(metric_curve, 100_000.0).items()}
     return metrics["final_value"], metrics["max_drawdown_pct"]
 
 
@@ -192,6 +198,7 @@ def run(
     strategy = SmaMonteCarlo(fast=fast, slow=slow)
 
     if use_synthetic:
+        print_data_source_banner("synthetic")
         result = _run_synthetic_monte_carlo(strategy, symbol, start, end, offsets)
     else:
         # Use real data via tantra.algo_analytics.monte_carlo

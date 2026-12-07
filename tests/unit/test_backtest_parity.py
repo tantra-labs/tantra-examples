@@ -1,14 +1,11 @@
-"""tests/unit/test_backtest_parity.py: Phase 8 backtest parity (golden vectors).
+"""tests/unit/test_backtest_parity.py: Phase 8 backtest parity (golden vectors) and Gap 0012 checks.
 
-Asserts the Python backtest (``tantra_examples.backtest.run_portfolio_backtest``) returns
-match a pinned golden vector within ``1e-6``. The golden vector represents the compiled
-Rust backtest (``tantra-runtime-backtest``) output: until the Rust golden vector is wired into CI,
-this snapshot makes ``make test-parity`` executable and fully offline.
-
-Run::
-
-    pytest tests/unit/test_backtest_parity.py -q
-    make test-parity
+Asserts:
+- ``run_portfolio_backtest`` matches the pinned golden vector within ``1e-6``.
+- ``FillRecord`` and ``OrderEvent`` expose ``Decimal`` quantity/price (zero floats).
+- ``nse_equity_delivery_fill_cost`` delegates directly to the wheel's India cost schedule.
+- ``run_portfolio_backtest`` and ``tantra.backtest.session.Tantra.backtest`` agree on fills
+  and final equity on the same deterministic strategy.
 """
 
 from __future__ import annotations
@@ -19,11 +16,16 @@ import json
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
+from tantra.backtest.session import Tantra
 from tantra.base import Strategy
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
+from tantra.markets.india.costs import nse_equity_delivery_fill_cost as wheel_fill_cost
+from tantra.order import OrderSide
+from tantra.strategy import Strategy as CompiledStrategy
 
 from tantra_examples.synthetic import trending_bars
 
@@ -59,8 +61,58 @@ class _SmaCross(Strategy):
             self.sell(self.iid, position)
 
 
-def _load_backtest_module():
+class _ParitySmaCross(Strategy):
+    """Zero-warmup SMA crossover for ``run_portfolio_backtest``."""
 
+    name = "parity_sma_cross"
+    warmup_bars = 0
+
+    def __init__(self, fast: int = 5, slow: int = 12, symbol: str = "RELIANCE") -> None:
+        super().__init__()
+        self.fast = Sma(fast)
+        self.slow = Sma(slow)
+        self.iid = InstrumentId(symbol, exchange="NSE")
+
+    def on_bar(self, bar, ctx=None) -> None:
+        if bar.instrument_id != self.iid:
+            return
+        fv = self.fast.update(bar.close)
+        sv = self.slow.update(bar.close)
+        if fv is None or sv is None:
+            return
+        pos = self.position(self.iid)
+        if fv > sv and pos <= 0:
+            self.buy(self.iid, 1)
+        elif fv < sv and pos > 0:
+            self.sell(self.iid, pos)
+
+
+class _CompiledParitySmaCross(CompiledStrategy):
+    """Compiled-strategy counterpart for ``tantra.backtest.session.Tantra.backtest``."""
+
+    name = "parity_sma_cross"
+
+    def __init__(self, fast: int = 5, slow: int = 12, symbol: str = "NSE:RELIANCE") -> None:
+        super().__init__()
+        self.fast = Sma(fast)
+        self.slow = Sma(slow)
+        self.symbol = symbol
+        self.pos = 0
+
+    def on_bar(self, bar) -> None:
+        fv = self.fast.update(bar.close)
+        sv = self.slow.update(bar.close)
+        if fv is None or sv is None:
+            return
+        if fv > sv and self.pos <= 0:
+            self.buy(self.symbol, 1)
+            self.pos = 1
+        elif fv < sv and self.pos > 0:
+            self.sell(self.symbol, self.pos)
+            self.pos = 0
+
+
+def _load_backtest_module():
     spec = importlib.util.spec_from_file_location(
         "backtest_parity_probe",
         ROOT / "tantra_examples" / "backtest.py",
@@ -119,3 +171,50 @@ def test_python_backtest_matches_golden_within_tolerance(backtest_module):
             f"{key}: {actual[key]} != {expected[key]} (tol {TOLERANCE})"
         )
     assert actual["n_fills"] == expected["n_fills"]
+
+
+def test_fill_and_order_records_have_zero_float_annotations(backtest_module):
+    fill_hints = get_type_hints(backtest_module.FillRecord, localns=vars(backtest_module))
+    order_hints = get_type_hints(backtest_module.OrderEvent, localns=vars(backtest_module))
+    assert fill_hints["quantity"] is Decimal
+    assert fill_hints["price"] is Decimal
+    assert order_hints["quantity"] is Decimal
+    for field_name, hint in {**fill_hints, **order_hints}.items():
+        assert hint is not float, f"{field_name} must not be float"
+
+
+def test_nse_equity_delivery_fill_cost_delegates_to_wheel(backtest_module):
+    for side in (OrderSide.BUY, OrderSide.SELL):
+        for qty, px in ((Decimal("10"), Decimal("2500.50")), (Decimal("0"), Decimal("100"))):
+            got = backtest_module.nse_equity_delivery_fill_cost(side, qty, px)
+            expected = wheel_fill_cost(side, qty, px).to_major()
+            assert isinstance(got, Decimal)
+            assert got == expected
+
+
+def test_portfolio_backtest_matches_wheel_session_on_zero_warmup_strategy(backtest_module):
+    start = dt.date(2025, 1, 1)
+    bars = trending_bars("RELIANCE", 60, start=start, base=2500.0, step=1.5, exchange="NSE")
+    end = dt.datetime.fromtimestamp(bars[-1].ts / 1e9, tz=dt.UTC).date()
+
+    run = backtest_module.run_portfolio_backtest(
+        _ParitySmaCross(),
+        bars,
+        test_start=start,
+        test_end=end,
+        capital_minor=10_000_000,
+    )
+    session_res = Tantra.backtest(
+        _CompiledParitySmaCross(),
+        symbol="RELIANCE",
+        exchange="NSE",
+        start=start,
+        end=end,
+        cash=100_000,
+        bars=bars,
+        as_of=start,
+    ).run()
+
+    mm = run.major_metrics()
+    assert float(mm["final_equity"]) == pytest.approx(session_res.metrics["final_equity"], abs=1e-2)
+    assert mm["n_fills"] == int(session_res.metrics["n_fills"])

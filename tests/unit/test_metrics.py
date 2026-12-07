@@ -1,9 +1,10 @@
-"""Shared equity-curve metrics (one copy for 07 and 08)."""
+"""Shared equity-curve metrics (exact Decimal via the wheel and decimal arithmetic)."""
 
 from __future__ import annotations
 
 import datetime as dt
 import math
+from decimal import Decimal
 
 import pytest
 
@@ -19,27 +20,28 @@ CURVE = [
 
 def test_curve_metrics_golden() -> None:
     m = curve_metrics(CURVE, capital=100.0)
+    assert all(isinstance(v, Decimal) for v in m.values())
     rets = [0.10, -0.10, 22.0 / 99.0]
     mean = sum(rets) / 3
     std = math.sqrt(sum((r - mean) ** 2 for r in rets) / 2)
     years = 5 / 365.25
-    assert m["final_value"] == 121.0
-    assert m["total_return_pct"] == pytest.approx(21.0)
-    assert m["cagr_pct"] == pytest.approx(100 * (1.21 ** (1 / years) - 1))
-    assert m["max_drawdown_pct"] == pytest.approx(-10.0)
-    assert m["sharpe"] == pytest.approx(mean / std * math.sqrt(SESSIONS_PER_YEAR))
+    assert m["final_value"] == Decimal("121.0")
+    assert float(m["total_return_pct"]) == pytest.approx(21.0)
+    assert float(m["cagr_pct"]) == pytest.approx(100 * (1.21 ** (1 / years) - 1))
+    assert float(m["max_drawdown_pct"]) == pytest.approx(-10.0)
+    assert float(m["sharpe"]) == pytest.approx(mean / std * math.sqrt(SESSIONS_PER_YEAR))
 
 
 def test_single_session_curve_is_finite() -> None:
     m = curve_metrics(CURVE[:1], capital=100.0)
-    assert m["sharpe"] == 0.0
-    assert m["max_drawdown_pct"] == 0.0
-    assert math.isfinite(m["cagr_pct"])
+    assert m["sharpe"] == Decimal(0)
+    assert m["max_drawdown_pct"] == Decimal(0)
+    assert m["cagr_pct"].is_finite()
 
 
 def test_flat_curve_has_zero_sharpe() -> None:
     flat = [{"date": f"2026-01-0{i}", "value": 50.0, "cash": 50.0} for i in range(1, 5)]
-    assert curve_metrics(flat, capital=50.0)["sharpe"] == 0.0
+    assert curve_metrics(flat, capital=50.0)["sharpe"] == Decimal(0)
 
 
 def test_empty_curve_is_rejected() -> None:
@@ -74,9 +76,10 @@ def test_cash_inflow_cagr_understates_the_money_weighted_return() -> None:
         total_invested=total_invested,
     )
 
-    assert m["xirr_pct"] == pytest.approx(100 * rate, rel=1e-3)
+    assert isinstance(m["xirr_pct"], Decimal)
+    assert float(m["xirr_pct"]) == pytest.approx(100 * rate, rel=1e-3)
     # The naive lump-sum CAGR is well below the true money-weighted rate.
-    assert m["cagr_pct"] < m["xirr_pct"] - 1.0
+    assert m["cagr_pct"] < m["xirr_pct"] - Decimal("1.0")
 
 
 def test_xirr_omitted_without_cash_inflows() -> None:

@@ -35,27 +35,29 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+from decimal import Decimal
 from typing import Any
 
-from tantra_data.loaders.amfi import AmfiNavLoader
-
+from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 
 __all__ = ["main", "run"]
 
 
-def _align_navs(nav_dict: dict[str, list], start: dt.date, end: dt.date) -> dict[str, list[float]]:
+def _align_navs(
+    nav_dict: dict[str, list], start: dt.date, end: dt.date
+) -> dict[str, list[Decimal]]:
     """Align all NAV series to common dates, forward-fill missing."""
     all_dates: set[dt.date] = set()
     for points in nav_dict.values():
         all_dates.update(p.date for p in points)
     common = sorted(d for d in all_dates if start <= d <= end)
 
-    aligned = {}
+    aligned: dict[str, list[Decimal]] = {}
     for scheme, points in nav_dict.items():
         nav_by_date = {p.date: p.nav for p in points}
-        series = []
-        last_nav = None
+        series: list[Decimal] = []
+        last_nav: Decimal | None = None
         for d in common:
             if d in nav_by_date:
                 last_nav = nav_by_date[d]
@@ -65,8 +67,8 @@ def _align_navs(nav_dict: dict[str, list], start: dt.date, end: dt.date) -> dict
     return aligned
 
 
-def _returns(series: list[float]) -> list[float]:
-    return [(series[i] / series[i - 1]) - 1 for i in range(1, len(series))]
+def _returns(series: list[Decimal]) -> list[Decimal]:
+    return [(series[i] / series[i - 1]) - Decimal(1) for i in range(1, len(series))]
 
 
 def run(

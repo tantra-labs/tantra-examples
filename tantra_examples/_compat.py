@@ -8,13 +8,17 @@ deterministic and offline-runnable.
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
+TantraDecimal: Any
 try:  # pragma: no cover - exercised only when the native wheel is absent
-    from tantra import Decimal as TantraDecimal
+    from tantra import Decimal as _WheelDecimal
 
-    VYAAPAAR_AVAILABLE = True
+    TantraDecimal = _WheelDecimal
+    TANTRA_AVAILABLE = True
 except ImportError:  # pragma: no cover
     TantraDecimal = Decimal
-    VYAAPAAR_AVAILABLE = False
+    TANTRA_AVAILABLE = False
 
+VYAAPAAR_AVAILABLE = TANTRA_AVAILABLE
 D = Decimal

@@ -1,6 +1,7 @@
 # 07 Mutual Funds – NAV handling and SIP backtests
 
-Mutual-fund examples use the AMFI NAV feed (`tantra_data.loaders.amfi`) and Tantra's
+Mutual-fund examples use `tantra_examples.amfi.AmfiNavLoader` (backed by
+`tantra.store.ParquetBarStore` and `tantra_data.loaders.amfi.EXCHANGE`) and Tantra's
 mutual-fund instrument type (`InstrumentKind.MUTUAL_FUND`). They are data and
 analytics workflows, not trading strategies — none defines a `Strategy` subclass.
 All runs are offline and deterministic, reading recorded NAV fixtures from the
@@ -29,12 +30,12 @@ see
 
 ## The AMFI NAV feed
 
-`tantra_data.loaders.amfi.AmfiNavLoader` provides:
+`tantra_examples.amfi.AmfiNavLoader` provides:
 - `load(scheme_code: str, start, end) -> list[NavPoint]` — NAV series from the local Parquet store
-- `load_category(category: str) -> dict[str, list[NavPoint]]` — schemes in a category (loader stub: returns `{}` today)
+- `load_category(category: str) -> dict[str, list[NavPoint]]` — raises `AmfiCategoryUnavailableError` until category metadata exists in `tantra-data` (root gap 0012)
 - `latest_nav(scheme_code: str) -> NavPoint | None` — most recent NAV (for live SIP)
 
-Each `NavPoint` has `date: dt.date` and `nav: float`.
+Each `NavPoint` has `date: dt.date` and `nav: Decimal`.
 
 ## Running them
 
@@ -50,7 +51,7 @@ pytest tests/unit -q -k "mutual_fund or nav or sip"
 
 1. **NAV as bar-equivalent** — `NavPoint` maps to `Bar` with `open=high=low=close=nav`, `volume=0`
 2. **SIP simulation** — Fixed calendar date (e.g., 7th of each month), buy units = amount/NAV
-3. **XIRR** — Internal rate of return for irregular cash flows (Tantra's `tantra_examples.metrics.xirr`)
+3. **XIRR** — Internal rate of return for irregular cash flows (`tantra_examples.metrics.curve_metrics`)
 4. **Category universes** — AMFI categories map to Tantra universe names (`equity_large_cap`, etc.)
 5. **Optimization constraints** — Max weight per fund, min allocation, category caps
 

@@ -11,7 +11,7 @@ from tantra_examples.screening.common import (
     DEFAULT_FISCAL_LAG_DAYS,
     DEFAULT_MAX_STALE_DAYS,
     fiscal_cutoff,
-    stale_price_sql,
+    stale_price_filter,
 )
 from tantra_examples.screening.paths import find_duckdb_path
 
@@ -65,7 +65,14 @@ def screen_value_and_dividend(
 
     con = duckdb.connect()
     if use_fund:
-        con.execute(f"ATTACH '{db_path}' AS fund (READ_ONLY)")
+        con.execute("ATTACH ? AS fund (READ_ONLY)", [str(db_path)])
+
+    params: dict[str, Any] = {
+        "catalog_glob": catalog_glob,
+        "train_start": train_start,
+        "asof": asof_str,
+        "max_pct_from_52w_low": float(max_pct_from_52w_low),
+    }
 
     # Derived point-in-time valuation expressions (NULL-safe when the fundamentals DB is absent).
     pe_expr = (
@@ -87,13 +94,15 @@ def screen_value_and_dividend(
         else "CAST(NULL AS DOUBLE)"
     )
 
-    fund_ctes = (
-        f"""
-        , ratios AS (\n        SELECT symbol, fiscal_date, roce_pct, debt_to_equity,
+    if use_fund:
+        params["cutoff"] = cutoff_str
+        fund_ctes = """
+        , ratios AS (
+        SELECT symbol, fiscal_date, roce_pct, debt_to_equity,
     operating_margin_pct,
                eps, free_cash_flow, stockholders_equity
         FROM fund.financial_ratios
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_date DESC) = 1
     ),
@@ -103,7 +112,7 @@ def screen_value_and_dividend(
             MAX(CASE WHEN line_item = 'Common Stock Dividend Paid' THEN value END) AS div_common,
             MAX(CASE WHEN line_item = 'Diluted Average Shares' THEN value END) AS shares
         FROM fund.financial_statements
-        WHERE fiscal_date <= '{cutoff_str}'
+        WHERE fiscal_date <= $cutoff::DATE
           AND (period_type = 'FY' OR period_type IS NULL)
         GROUP BY symbol, fiscal_date
     ),
@@ -113,52 +122,60 @@ def screen_value_and_dividend(
         JOIN ratios r ON s.symbol = r.symbol AND s.fiscal_date = r.fiscal_date
     )
     """
-        if use_fund
-        else ""
-    )
-    fund_join = (
-        """
+        fund_join = """
     LEFT JOIN fund.companies c ON p.symbol = c.symbol
     LEFT JOIN ratios r ON p.symbol = r.symbol
     LEFT JOIN stmt_latest s ON p.symbol = s.symbol
     """
-        if use_fund
-        else ""
-    )
+    else:
+        fund_ctes = ""
+        fund_join = ""
 
-    filters = [f"AND ((p.close / p.low52) - 1.0) * 100 <= {max_pct_from_52w_low}"]
+    filters = ["AND ((p.close / p.low52) - 1.0) * 100 <= $max_pct_from_52w_low"]
     if use_fund:
         null_de = "r.debt_to_equity IS NULL OR " if allow_missing else ""
         null_roce = "r.roce_pct IS NULL OR " if allow_missing else ""
-        filters.append(f"AND ({null_de}r.debt_to_equity <= {max_debt_equity})")
-        filters.append(f"AND ({null_roce}r.roce_pct >= {min_roce})")
+        params["max_debt_equity"] = float(max_debt_equity)
+        params["min_roce"] = float(min_roce)
+        filters.append(f"AND ({null_de}r.debt_to_equity <= $max_debt_equity)")
+        filters.append(f"AND ({null_roce}r.roce_pct >= $min_roce)")
         if min_div_yield > 0:
-            filters.append(f"AND {div_expr} IS NOT NULL AND {div_expr} >= {min_div_yield}")
+            params["min_div_yield"] = float(min_div_yield)
+            filters.append(f"AND {div_expr} IS NOT NULL AND {div_expr} >= $min_div_yield")
         if max_pe is not None:
-            filters.append(f"AND {pe_expr} IS NOT NULL AND {pe_expr} <= {max_pe}")
+            params["max_pe"] = float(max_pe)
+            filters.append(f"AND {pe_expr} IS NOT NULL AND {pe_expr} <= $max_pe")
         if max_pb is not None:
-            filters.append(f"AND {pb_expr} IS NOT NULL AND {pb_expr} <= {max_pb}")
+            params["max_pb"] = float(max_pb)
+            filters.append(f"AND {pb_expr} IS NOT NULL AND {pb_expr} <= $max_pb")
         if require_positive_fcf:
             filters.append("AND r.free_cash_flow IS NOT NULL AND r.free_cash_flow > 0")
     filter_sql = "\n      ".join(filters)
+
+    stale_sql, stale_params = stale_price_filter(asof_date, max_stale_days, "p.bar_date")
+    params.update(stale_params)
 
     order_sql = (
         "div_yield_pct DESC NULLS LAST, pct_from_low ASC"
         if mode == "dividend"
         else "pct_from_low ASC, pb_ratio ASC NULLS LAST, pe_ratio ASC NULLS LAST"
     )
+    limit_sql = ""
+    if top and top > 0:
+        params["top"] = int(top)
+        limit_sql = "LIMIT $top"
 
     query = f"""
     WITH bars AS (
-        SELECT 
+        SELECT
             regexp_extract(filename, 'NSE/([^/]+)/', 1) as symbol,
             epoch_ms(ts // 1000000)::DATE as bar_date,
             close, high, low, volume
-        FROM read_parquet('{catalog_glob}', filename=true)
-        WHERE bar_date >= '{train_start}' AND bar_date <= '{asof_str}'
+        FROM read_parquet($catalog_glob, filename=true)
+        WHERE bar_date >= $train_start::DATE AND bar_date <= $asof::DATE
     ),
     prices AS (
-        SELECT 
+        SELECT
             symbol, bar_date, close,
                         MIN(low) OVER (PARTITION BY symbol ORDER BY bar_date ROWS BETWEEN 251
             PRECEDING AND CURRENT ROW) as low52,
@@ -171,10 +188,10 @@ def screen_value_and_dividend(
     recent_touch AS (
         SELECT symbol, MIN(low) AS recent_low
         FROM bars
-        WHERE bar_date >= ('{asof_str}'::DATE - INTERVAL 30 DAY)
+        WHERE bar_date >= ($asof::DATE - INTERVAL 30 DAY)
         GROUP BY symbol
     ){fund_ctes}
-    SELECT 
+    SELECT
         p.symbol,
         {"coalesce(c.company_name, p.symbol)" if use_fund else "p.symbol"} as company_name,
         round(p.close, 2) as asof_close,
@@ -193,13 +210,13 @@ def screen_value_and_dividend(
     LEFT JOIN recent_touch t ON p.symbol = t.symbol
     {fund_join}
     WHERE p.rn = 1 AND p.bar_count >= 252
-      {stale_price_sql(asof_date, max_stale_days, "p.bar_date")}
+      {stale_sql}
       {filter_sql}
     ORDER BY {order_sql}
-    {f"LIMIT {top}" if top and top > 0 else ""}
+    {limit_sql}
     """
 
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, params).fetchall()
     candidates: list[dict[str, Any]] = []
     for r in rows:
         candidates.append(

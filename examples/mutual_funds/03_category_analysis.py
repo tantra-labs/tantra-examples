@@ -12,8 +12,9 @@ Run::
 
 Pitfalls::
 
-    - Empty today: `load_category` returns no schemes, so the report has total_schemes 0 and no
-      ranking until a category mapping exists. Read nothing into an empty table.
+    - Category unavailable today: `AmfiNavLoader.load_category` raises
+      `AmfiCategoryUnavailableError` until scheme-to-category metadata exists in `tantra-data`
+      (root gap 0012), avoiding a silent empty table.
     - Survivorship and reclassification: category membership is today's mapping applied to the whole
       history. Merged and closed funds are gone, and a scheme that was recategorised (SEBI's 2017
       re-categorisation) is placed in its current category for years it did not belong to, so a top
@@ -31,17 +32,17 @@ from __future__ import annotations
 import datetime as dt
 import statistics
 import sys
+from decimal import Decimal
 from typing import Any
 
-from tantra_data.loaders.amfi import AmfiNavLoader
-
+from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.metrics import max_drawdown, sharpe_ratio
 
 __all__ = ["main", "run"]
 
 
-def _annual_returns(nav_points: list, years: int) -> list[float]:
+def _annual_returns(nav_points: list, years: int) -> list[Decimal]:
     """Annualised return over the trailing ``years`` years, or ``[]`` without that much history."""
     if len(nav_points) < 2:
         return []
@@ -51,19 +52,23 @@ def _annual_returns(nav_points: list, years: int) -> list[float]:
         return []  # history does not reach back far enough: do not label a shorter span "Ny"
     first = [p for p in nav_points if p.date <= cutoff][-1]  # last NAV published on/before cutoff
     days = (last.date - first.date).days
-    return [((last.nav / first.nav) ** (365.25 / days)) - 1]
+    ratio = Decimal(str(last.nav)) / Decimal(str(first.nav))
+    exponent = Decimal("365.25") / Decimal(days)
+    return [(ratio**exponent) - Decimal(1)]
 
 
-def _rolling_cagr(nav_points: list, window_days: int = 252) -> list[float]:
+def _rolling_cagr(nav_points: list, window_days: int = 252) -> list[Decimal]:
     if len(nav_points) < window_days + 1:
         return []
-    results = []
+    results: list[Decimal] = []
     for i in range(window_days, len(nav_points)):
         start = nav_points[i - window_days]
         end = nav_points[i]
         days = (end.date - start.date).days
         if days > 30:
-            cagr_val = (end.nav / start.nav) ** (365.25 / days) - 1
+            ratio = Decimal(str(end.nav)) / Decimal(str(start.nav))
+            exponent = Decimal("365.25") / Decimal(days)
+            cagr_val = (ratio**exponent) - Decimal(1)
             results.append(cagr_val)
     return results
 
@@ -92,14 +97,14 @@ def run(
             continue
 
         # Compute metrics
-        cagr_1y = rets[-1] if rets else 0.0
-        cagr_3y = next(iter(_annual_returns(nav_points, 3)), 0.0)
-        cagr_5y = next(iter(_annual_returns(nav_points, 5)), 0.0)
+        cagr_1y = rets[-1] if rets else Decimal(0)
+        cagr_3y = next(iter(_annual_returns(nav_points, 3)), Decimal(0))
+        cagr_5y = next(iter(_annual_returns(nav_points, 5)), Decimal(0))
 
         # Convert nav_points to format for metrics
         curve = [{"date": p.date.isoformat(), "value": p.nav, "cash": 0} for p in nav_points]
-        mdd = max_drawdown(curve) if len(curve) > 1 else 0.0
-        sharpe = sharpe_ratio(curve, capital=100_000.0) if len(curve) > 2 else 0.0
+        mdd = max_drawdown(curve) if len(curve) > 1 else Decimal(0)
+        sharpe = sharpe_ratio(curve) if len(curve) > 2 else Decimal(0)
 
         results.append(
             {
@@ -111,8 +116,8 @@ def run(
                 "cagr_5y": cagr_5y,
                 "max_drawdown_pct": mdd,
                 "sharpe": sharpe,
-                "mean_rolling_cagr": statistics.mean(rets) if rets else 0.0,
-                "std_rolling_cagr": statistics.stdev(rets) if len(rets) > 1 else 0.0,
+                "mean_rolling_cagr": statistics.mean(rets) if rets else Decimal(0),
+                "std_rolling_cagr": statistics.stdev(rets) if len(rets) > 1 else Decimal(0),
             }
         )
 

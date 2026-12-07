@@ -1,9 +1,8 @@
 """Strategy configuration (the ``config.toml`` next to each catalog strategy)."""
 
 # ruff: noqa: UP036
-# Verbatim kernel mirror (honba-tamashii strategies/config.py, retargeted). The
-# tomllib fallback guard is verbatim; py3.11+ deems it outdated, not wrong.
-# Kernel-owner gap: 0006-tantra-wheel-kernel-domain-surface.
+# Kernel mirror (tantra-strategies/tantra-examples config.py). The tomllib fallback guard
+# is kept for older interpreters. Kernel-owner gap: 0006-tantra-wheel-kernel-domain-surface.
 
 from __future__ import annotations
 
