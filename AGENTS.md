@@ -1,42 +1,14 @@
-# `tantra-examples` Agent Guidelines & Architecture Invariants
+# tantra-examples (L6)
+Numbered learning path of runnable reference scripts (data loading, indicators, order lifecycle, bracket orders, partial fills, multi-symbol portfolios).
 
-**Subsystem**: Examples (Numbered Learning Path)
-**Language**: Python
-**Primary Responsibility**: Canonical tutorials and runnable reference scripts for Indian equities, options, and factor models.
+## Invariants
+- Every `examples/strategies/<num>_<name>.py` has a regression test `tests/unit/test_<num>_<name>.py`; scripts stay runnable.
+- Exact decimal math; no inline `test_*` in source files.
+- Stubbed/sample data needs a filed and cited gap in the owning repo.
 
----
+## Required skills & rules
+- Skills: `simplify`, `code-review` (reviewer pass after non-trivial implementation).
+- Rules (auto-load on matching files): testing-and-verification, coding-and-ddd (Decimal from strings, never floats), interface-first-and-modularity, gap-tracking; plus gap-tracking/handoff-hygiene when touching `docs/{gaps,plans}` or `.agents/HANDOFF.md`.
 
-## 1. Role & Architectural Hints
-* `tantra-examples` provides the official educational journey:
-  - Step-by-step numbered scripts demonstrating data loading, indicator creation, order lifecycle, bracket orders, partial fills, and multi-symbol portfolios.
-  - Every example script must remain runnable and covered by a corresponding test in `tests/unit/`.
-* **Idea Inheritance**:
-  - **Jesse**: Minimal boilerplate, clean logging, intuitive code paths for new quants.
-
----
-
-## 2. Coding Guidelines (TDD)
-* **Parallel Test Directory Rule (MANDATORY)**:
-  - Every `examples/strategies/<num>_<name>.py` must have an automated regression test in `tests/unit/test_<num>_<name>.py` (or a `src/tests/` module directory).
-  - **STRICTLY FORBIDDEN**: Inline `test_*` functions inside production source files.
-* **Zero Floats Policy**: Exact decimal math in all examples.
-
----
-
-## 3. Development & CI Workflow
-* **Linting & Formatting**:
-  ```bash
-  ruff check .
-  ruff format --check .
-  ```
-* **Testing**:
-  ```bash
-  pytest -q
-  ```
-
----
-
-## 4. Plan & Gap Discipline (binding)
-* Binds to `.agents/rules/gap-tracking.md`:
-  - If any hardcoded/stubbed/sample data is used when implementing a plan or gap, add a `docs/{plans,gaps}/XXXX-*.md` style document in the respective repo which is supposed to provide the functionality (gaps are individual features; plans are collections of gaps).
-  - Cite dependencies in code and commits; when implemented, cleanup `docs/{plans,gaps}` of already implemented ones and update any index that references it.
+## Verify
+`ruff check . && ruff format --check . && mypy --strict && pytest -v`
