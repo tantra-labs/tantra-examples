@@ -24,7 +24,7 @@ A pull-request run either fails at import (permanently red, then ignored) or, if
 
 1. Build the `tantra` wheel with maturin in CI (or install the workspace build artifact) and install it before the test job.
 2. Install `pip install -e ".[dev,ai,screening]"` plus the sibling packages `tantra-adapters`, `tantra-data`, `tantra-strategies`.
-3. Add `duckdb` to the dev/test extras; add `fastapi` and `uvicorn` via the `provision` extra from [0011](0011-provision-server-deps-and-openapi-copy.md).
+3. Add `duckdb` to the dev/test extras; add `fastapi` and `uvicorn` via the `provision` extra from [0011](README.md#closed-gaps).
 4. Pin compatible version ranges (upper bounds) for the wheel and siblings in `pyproject.toml`.
 5. Cache the wheel keyed on its hash so PR runs stay fast.
 6. Run `ruff check .`, `ruff format --check .`, `mypy tantra_examples`, `pytest -q tests/unit` as separate steps.
@@ -34,5 +34,5 @@ A pull-request run either fails at import (permanently red, then ignored) or, if
 ## Related
 
 - Root gap 0024 (no CI for Rust repos), root plan 0023 (build/CI/release engineering), root gap 0025 (non-reproducible builds, no Python lockfiles).
-- [0011](0011-provision-server-deps-and-openapi-copy.md) — undeclared `provision` dependencies the CI install must cover.
+- [0011](README.md#closed-gaps) — undeclared `provision` dependencies the CI install must cover.
 - Plan 0006 R1 — smoke-run of `examples/` scripts builds on this install.

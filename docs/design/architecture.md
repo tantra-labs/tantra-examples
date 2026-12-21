@@ -161,7 +161,7 @@ Decimal-canonical domain surface (`tantra.bar`, `tantra.instrument`, `tantra.mon
 `tantra.order`, `tantra.portfolio`, `tantra.position`, `tantra.tick`, `tantra.trade`,
 `tantra.base`, `tantra.indicators`, `tantra.declarative`, `tantra.portfolio_strategy`,
 `tantra.adapters`, `tantra.backtest.session`, …) and every mirror file was deleted. See
-[`docs/gaps/0006-tantra-wheel-kernel-domain-surface.md`](../gaps/0006-tantra-wheel-kernel-domain-surface.md).
+[`docs/gaps/0006-tantra-wheel-kernel-domain-surface.md`](../gaps/README.md#closed-gaps).
 
 The only files that survived the dismantling are the nine application-harness modules,
 renamed from `_kernel/` to `tantra_examples/harness/` under plan 0003 (root plan 0006

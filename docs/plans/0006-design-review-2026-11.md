@@ -1,7 +1,7 @@
 # 0006 — tantra-examples design review (2026-11): runnable CI, wheel-backed harness & Decimal-correct teaching
 
 **Status**: Partial (2026-12-07) — **0010**, **0011**, **0012**, **R1**, **R3**, **R4**, and `05_deployment.py` fixes implemented; **0009** and **R2** remain for Wave 4 (after upstream `tantra-ffi` wheel & `tantra-runtime` OpenAPI updates)
-**Scope**: `tantra-examples` · **Umbrella**: root `docs/plans/0021-workspace-design-review-2026-11.md`
+**Scope**: `tantra-examples` · **Umbrella**: root plan 0027 (which replaced 0021)
 
 ## 0. Executive Summary & Objective
 
