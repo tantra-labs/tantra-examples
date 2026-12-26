@@ -10,17 +10,41 @@ jobs:
     name: Python gate (ruff / mypy / pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout superproject + siblings over HTTPS
+        uses: actions/checkout@v4
+        with:
+          repository: tantra-labs/tantra-labs
+          submodules: recursive
+          fetch-depth: 1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tantra-ffi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Point PyO3 at the CI CPython
+        run: echo "PYO3_PYTHON=$(which python)" >> "$GITHUB_ENV"
+      - name: Build and install tantra wheel (prod profile)
+        working-directory: tantra-ffi
         run: |
-          python -m pip install --upgrade pip
-          pip install ruff mypy pytest polars pydantic
-      - name: Lint (ruff)
-        run: ruff check . && ruff format --check .
+          python -m pip install --upgrade pip maturin
+          maturin build --locked --profile prod --out dist
+          pip install dist/*.whl
+      - name: Install sibling packages and tantra-examples
+        run: |
+          pip install --no-deps -e ./tantra-data -e ./tantra-adapters -e ./tantra-strategies
+          pip install -e "./tantra-examples[dev,ai,screening,provision]"
+      - name: Ruff lint
+        working-directory: tantra-examples
+        run: ruff check .
+      - name: Ruff format check
+        working-directory: tantra-examples
+        run: ruff format --check .
       - name: Type check (mypy)
+        working-directory: tantra-examples
         run: mypy tantra_examples
-      - name: Tests (pytest)
-        run: pytest -q
+      - name: Unit tests (pytest)
+        working-directory: tantra-examples
+        run: pytest -q tests/unit

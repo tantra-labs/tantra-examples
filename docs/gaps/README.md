@@ -19,12 +19,13 @@ here means deleting the mirrored code and re-pointing consumers.
 
 | # | Title | Severity | Status | Plan |
 | :--- | :--- | :--- | :--- | :--- |
-| [0009](0009-ci-installs-wheel-and-siblings.md) | CI installs neither the wheel nor the sibling packages | high | open (deferred to Wave 4) | [0006](../plans/0006-design-review-2026-11.md) |
+| [0013](0013-retire-harness-manifest-and-loader-mirrors.md) | Retire remaining `harness/{manifest,config,loader}.py` mirrors | low | open (2026-12-26) | root [0027](../../../docs/plans/0027-backlog-burn-down.md) §4 |
 
 ## Closed Gaps
 
 | # | Title | Closed In |
 | :--- | :--- | :--- |
+| 0009 | CI installs neither the wheel nor the sibling packages | 2026-12-26 (root plan 0027 step 26): added `<0.2` upper bounds in `pyproject.toml`, updated `.github/workflows/ci.yml` to check out superproject + submodules, build `tantra` wheel (`--profile prod`), install sibling packages + `.[dev,ai,screening,provision]`, and run `ruff check`, `ruff format --check`, `mypy tantra_examples`, and `pytest -q tests/unit`; removed `-0` workaround from `examples/basic/06_paper_trading.py` |
 | 0001 | tantra-wheel-algo-analytics-surface — wheel `tantra.algo_analytics` / `tantra.quant` / `tantra.optimizer` shipped; mirror (`optimizer/algo_analytics/` + `quant.py`) deleted; consumers retargeted | 2026-11-15 (T9.3; tantra-ffi `d79d31b` + `6ac14dd`, tantra-examples closure) |
 | 0002 | tantra-wheel-ai-provider-surface — wheel `tantra.ai` (ask/decision/knowledge/llm.provider) shipped; `_kernel/ai/` + `fake_llm.py` + `decision_guard.py` deleted; consumers retargeted; 4 design-only scripts un-skipped; `nl_support.py` retained as screener harness | 2026-11-15 (ex 0002 closure; tantra-ffi + tantra-examples) |
 | 0003 | tantra-data-nav-loaders — `tantra_data.loaders.{amfi,nse,yfinance}` + `domain.quantity` shipped; wheel `tantra.screener` (catalog/coverage) shipped; `_kernel/data/`+`_kernel/screener/`+`amfi.py`+`bhavcopy.py` deleted; consumers retargeted; `TANTRA_DATA_DIR` offline seam kept (real catalog absent from CI) | 2026-11-15 (ex 0003 closure; tantra-data + tantra-ffi + tantra-examples) |

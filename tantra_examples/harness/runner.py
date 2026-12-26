@@ -59,9 +59,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, Any
 
-import tantra
+from tantra._tantra import InstrumentId as _NativeInstrumentId
+from tantra._tantra import OrderRequest as _NativeOrderRequest
+from tantra._tantra import OrderSide as _NativeOrderSide
 from tantra.bar import Bar
 from tantra.base import Strategy
 from tantra.context import LedgerContext
@@ -80,7 +82,7 @@ from tantra.execution import (
 from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent, OrderSide, OrderStatus, validate_intent
 from tantra.order_state import IllegalTransition, OrderEvent, OrderState
-from tantra.risk import OrderRejected, RiskRefusal, RiskRefused, check_state
+from tantra.risk import OrderRejected, RiskEngine, RiskRefusal, RiskRefusalRecord, RiskRefused
 from tantra.tick import QuoteTick, TradeTick
 from tantra.trade import Trade
 
@@ -89,9 +91,6 @@ import tantra_examples.harness.log as _tantra_log  # noqa: F401 — triggers aut
 if TYPE_CHECKING:
     from tantra.funding import CashFlow
     from tantra.risk import RiskLimits
-
-    TradingState: TypeAlias = Any
-    RiskStage: TypeAlias = Any
 
 __all__ = [
     "ExecutionPort",
@@ -163,50 +162,6 @@ _STAGE_OWNERS: dict[int, weakref.ReferenceType[StrategyRunner]] = {}
 _WORKING = (OrderStatus.SUBMITTED, OrderStatus.ACCEPTED, OrderStatus.PARTIALLY_FILLED)
 
 
-class _FallbackActiveState:
-    """Pure-Python stand-in for ``TradingState.ACTIVE`` (native surface absent).
-
-    The wheel ships no compiled trading-state class (gap
-    0006-tantra-wheel-kernel-domain-surface), so ``TradingState`` is absent.
-    Every consumer of the default "active" state here only needs ``str()``
-    ("active", the wire spelling), so this stands in for it until a
-    tantra-runtime crate owns trading-state (plan.md M1+).
-    """
-
-    def __str__(self) -> str:
-        return "active"
-
-
-_FALLBACK_ACTIVE = _FallbackActiveState()
-
-
-def _native_attr(name: str) -> Any:
-    """Wheel native-surface attribute by name (ex 0006 closure).
-
-    The wheel ships only the version constants; ``TradingState`` and
-    ``RiskLimits`` (the compiled trading-state/risk classes) do not exist
-    there, so this raises ``RuntimeError`` (never ``AttributeError``) and the
-    probing call sites below fall back to the pure-Python path, exactly as they
-    treated a missing kernel extension (gap
-    0006-tantra-wheel-kernel-domain-surface).
-    """
-    if name == "SCHEMA_VERSION":
-        return tantra.SCHEMA_VERSION
-    if name == "API_VERSION":
-        return tantra.API_VERSION
-    raise RuntimeError(
-        f"the tantra wheel ships no compiled {name}; see "
-        "tantra-examples/docs/gaps/0006-tantra-wheel-kernel-domain-surface.md"
-    )
-
-
-def _active() -> TradingState:
-    try:
-        return _native_attr("TradingState").ACTIVE
-    except (ImportError, RuntimeError):
-        return _FALLBACK_ACTIVE
-
-
 def _overrides(strategy: Strategy, method: str) -> bool:
     return getattr(type(strategy), method) is not getattr(Strategy, method)
 
@@ -220,9 +175,7 @@ class StrategyRunner:
 
     ``warmup_bars`` defaults to the strategy's ``warmup_bars`` class attribute (0).
 
-    ``risk`` puts a :class:`~tantra.risk.RiskStage` in front of the port (see the module docs).
-    The native stage does not expose its limits, so ``risk_limits`` (the ``RiskLimits`` it was
-    built with) is what :meth:`require_live_limits` checks; omitted, it counts as no limits.
+    ``risk`` puts a :class:`~tantra.risk.RiskEngine` in front of the port.
     """
 
     def __init__(
@@ -232,7 +185,7 @@ class StrategyRunner:
         ctx: LedgerContext | None = None,
         *,
         warmup_bars: int | None = None,
-        risk: RiskStage | None = None,
+        risk: RiskEngine | None = None,
         risk_limits: RiskLimits | None = None,
     ) -> None:
         if warmup_bars is None:
@@ -246,20 +199,13 @@ class StrategyRunner:
         self._last_bar_ts: int | None = None
         self.strategy = strategy
         self.execution = execution
-        if risk is not None:
-            owner = _STAGE_OWNERS.get(id(risk))
-            if (owner is not None and owner() is not None) or getattr(
-                execution, "holds_risk_stage", False
-            ):
-                raise ValueError(
-                    "a run holds at most one risk stage: this stage already serves another "
-                    "runner, or the execution port gates orders itself"
-                )
-            _STAGE_OWNERS[id(risk)] = weakref.ref(self)
+        if risk is not None and getattr(execution, "holds_risk_stage", False):
+            raise ValueError(
+                "a run holds at most one risk gate: the execution port gates orders itself"
+            )
         self._risk = risk
         self._risk_limits = risk_limits
-        self._trading_state: TradingState | None = None  # None: Active (needs no extension)
-        self._audit: list[RiskRefused | OrderRejected] = []
+        self._audit: list[RiskRefusalRecord | OrderRejected] = []
         self._orders: dict[str, tuple[InstrumentId, OrderSide]] = {}
         self._last_px: dict[InstrumentId, Decimal] = {}
         # Latest (bid, ask) per instrument: the price collar's expected_price source.
@@ -282,36 +228,50 @@ class StrategyRunner:
         self.suppressed: list[SuppressedIntent] = []
 
     @property
-    def audit(self) -> tuple[RiskRefused | OrderRejected, ...]:
-        """The runner's cumulative audit trail: ``RiskRefused`` then ``OrderRejected`` per
+    def audit(self) -> tuple[RiskRefusalRecord | OrderRejected, ...]:
+        """The runner's cumulative audit trail: ``RiskRefusalRecord`` then ``OrderRejected`` per
         order it refused before submit (Rust ``StrategyRunner::audit``)."""
         return tuple(self._audit)
 
     @property
-    def trading_state(self) -> TradingState:
-        """The trading state the runner enforces: ``ACTIVE`` until :meth:`set_trading_state`."""
-        return self._trading_state if self._trading_state is not None else _active()
+    def trading_state(self) -> str:
+        """The trading state the runner enforces: ``active`` / ``reducing`` / ``halted``."""
+        if self._risk is None:
+            return "active"
+        return self._risk.global_state().lower()
 
-    def set_trading_state(self, state: TradingState) -> None:
-        """Tell the runner the host's trading state (``Halted`` / ``Reducing`` / ``Active``).
-
-        Rust: ``Handler::on_trading_state``. Orders already sent are not affected.
-        """
-        if not isinstance(state, _native_attr("TradingState")):
-            raise TypeError(f"expected a TradingState, got {state!r}")
-        self._trading_state = state
+    def set_trading_state(
+        self,
+        state: str,
+        *,
+        operator: str = "harness",
+        ts_iso: str = "1970-01-01T00:00:00Z",
+    ) -> None:
+        """Update the native ``RiskEngine`` global state (``active``/``reducing``/``halted``)."""
+        if self._risk is None:
+            self._risk = RiskEngine(self._risk_limits)
+            self._risk.register_algo(getattr(self.strategy, "name", "harness"), operator, ts_iso)
+        norm = str(state).strip().lower()
+        if norm == "halted":
+            self._risk.halt_global("harness_set_trading_state", ts_iso)
+        elif norm in ("reducing", "reduce_only"):
+            self._risk.set_reduce_only(operator, ts_iso)
+        elif norm == "active":
+            if self._risk.is_halted():
+                self._risk.resume_global(operator, ts_iso)
+        else:
+            raise ValueError(f"unsupported trading state: {state!r}")
 
     @property
     def holds_risk_stage(self) -> bool:
-        """True if this runner was built with its own stage (Rust ``holds_risk_stage``)."""
+        """True if this runner was built with its own ``RiskEngine``."""
         return self._risk is not None
 
     def require_live_limits(self) -> None:
-        """The live-run guard (ADR 0018 decision 8): ``ValueError`` unless the runner's stage
-        was built with both ``max_notional`` and ``order_rate`` (see ``risk_limits``)."""
-        limits = self._risk_limits if self._risk is not None else None
-        target: Any = limits if limits is not None else _native_attr("RiskLimits")()
-        cast(Any, target).require_live()
+        """The live-run guard (ADR 0018 decision 8): ``ValueError`` unless ``risk_limits``
+        was provided on a runner with a ``RiskEngine``."""
+        if self._risk is None or self._risk_limits is None:
+            raise ValueError("live run requires a RiskEngine with explicit RiskLimits")
 
     def working_exposure(self, instrument_id: InstrumentId, side: OrderSide) -> Decimal:
         """Signed open quantity (``+`` buy, ``-`` sell) of this runner's working orders on
@@ -511,42 +471,41 @@ class StrategyRunner:
             )
 
     def _gate(self, order_id: str, intent: OrderIntent, ts_init: int) -> RiskRefusal | None:
-        """The stage (or, without one, the state rules) over the order about to be submitted."""
-        iid = intent.instrument_id
-        position = self.ctx.position(iid) + self.working_exposure(iid, intent.side)
+        """Gate the order through the native ``RiskEngine`` when attached."""
         if self._risk is None:
-            return check_state(intent.side, intent.quantity, position, self.trading_state)
-        request: dict[str, Any] = {
-            "order_id": order_id,
-            "instrument_id": f"{iid.symbol}.{iid.exchange}",
-            "side": intent.side.value,
-            "quantity": intent.quantity,
-            "position": position,
-            "trading_state": str(self.trading_state),
-            "ts": ts_init,
-        }
-        if intent.price is not None:
-            request["price"] = intent.price
-        if intent.trigger_price is not None:
-            request["trigger_price"] = intent.trigger_price
-        if iid in self._last_px:
-            request["reference_price"] = self._last_px[iid]
-        # The touch a market order crosses (ask for a buy, bid for a sell); priced orders and
-        # instruments with no quote yet carry none, so the collar skips (Rust expected_price).
-        if intent.price is None and iid in self._last_quote:
-            bid, ask = self._last_quote[iid]
-            request["expected_price"] = ask if intent.side is OrderSide.BUY else bid
-        decision = self._risk.check(request)
-        if decision.approved:
             return None
-        return RiskRefusal(str(decision.code), str(decision.rule), dict(decision.context))
+        from datetime import datetime
+
+        iid = intent.instrument_id
+        algo_id = getattr(self.strategy, "name", "harness")
+        native_iid = _NativeInstrumentId(iid.exchange, iid.symbol)
+        native_side = _NativeOrderSide(intent.side.value.upper())
+        order_type = "LIMIT" if intent.price is not None else "MARKET"
+        ts_iso = datetime.fromtimestamp(ts_init / 1e9, tz=UTC).isoformat()
+        req = _NativeOrderRequest(
+            native_iid,
+            native_side,
+            order_type,
+            intent.quantity,
+            algo_id,
+            client_order_id=order_id,
+            limit_price=intent.price,
+            trigger_price=intent.trigger_price,
+        )
+        try:
+            self._risk.check_order(req, ts_iso)
+        except RiskRefused as exc:
+            ctx = dict(getattr(exc, "context", {}) or {})
+            code = str(getattr(exc, "code", "") or exc.rule)
+            return RiskRefusal(code, str(exc.rule), ctx)
+        return None
 
     def _refuse(
         self, order_id: str, intent: OrderIntent, refusal: RiskRefusal, ts_init: int
     ) -> None:
         """Audit a refusal and queue its ``Rejected`` event ahead of the next drain."""
         self._audit.append(
-            RiskRefused(order_id, ts_init, refusal.code, refusal.rule, refusal.context)
+            RiskRefusalRecord(order_id, ts_init, refusal.code, refusal.rule, refusal.context)
         )
         self._audit.append(OrderRejected(order_id, ts_init, refusal.code))
         self._states[order_id] = OrderState()
