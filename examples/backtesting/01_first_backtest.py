@@ -38,12 +38,19 @@ import sys
 from typing import Any
 
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Sma
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
-from tantra_examples.output import print_data_source_banner
+from tantra_examples.output import (
+    OutputFormat,
+    add_output_args,
+    format_inr,
+    print_data_source_banner,
+    resolve_output,
+)
 
 __all__ = ["main", "run"]
 
@@ -139,6 +146,7 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
+    parser.add_argument("--symbol", type=str, default="RELIANCE", help="Symbol (default: RELIANCE)")
     parser.add_argument("--bars", type=int, default=60)
     parser.add_argument("--fast", type=int, default=10)
     parser.add_argument("--slow", type=int, default=30)
@@ -156,17 +164,51 @@ def main(argv: list[str] | None = None) -> int:
         help="always use the synthetic ramp, even if the lakehouse holds real bars",
     )
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         bars=args.bars,
         fast=args.fast,
         slow=args.slow,
         capital=args.capital,
+        symbol=args.symbol,
         synthetic=args.synthetic,
     )
 
-    emit_json(result, args.out)
+    if args.out or opts.fmt is OutputFormat.JSON:
+        if opts.fmt is OutputFormat.JSON:
+            emit_json(result, args.out)
+            return 0
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        import json
+
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    s = result["summary"]
+    if opts.fmt is OutputFormat.PLAIN:
+        print(args.symbol)
+        return 0
+    rows = [
+        {"metric": "Symbol", "value": args.symbol},
+        {"metric": "Data Source", "value": str(s["data_source"])},
+        {"metric": "Fills / Intents", "value": f"{s['fills']} / {s['intents']}"},
+        {"metric": "Initial Capital", "value": format_inr(args.capital)},
+        {"metric": "Final Equity", "value": format_inr(s["final_equity"])},
+        {"metric": "Net P&L", "value": format_inr(s["net_pnl"])},
+    ]
+    render(
+        rows,
+        [
+            Column("metric", "Metric", style="bold cyan"),
+            Column("value", "Value", align="right", style="bold green"),
+        ],
+        fmt=opts.fmt,
+        title=f"SMA Crossover Backtest ({args.symbol}, {args.fast}/{args.slow})",
+        width=opts.width,
+    )
     return 0
 
 

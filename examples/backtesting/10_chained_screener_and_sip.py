@@ -82,17 +82,22 @@ import datetime as dt
 import json
 import logging
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import duckdb
 from rich.console import Console
 from tantra.cli.data import parse_symbols, read_symbols
 
 # Ensure tantra-examples root is on path
 from tantra.display import OutputFormat  # wheel surface (ex 0004 closure)
+from tantra.instrument import InstrumentId
+from tantra.store import find_data_root
 
 from tantra_examples.artifact import write_json_report
-from tantra_examples.base import TantraExample
+from tantra_examples.bars import load_daily_bars, load_daily_closes
+from tantra_examples.base import REPO_ROOT, TantraExample, ts_to_date
 from tantra_examples.screening import (
     find_catalog_path,
     get_latest_market_date,
@@ -108,6 +113,7 @@ from tantra_examples.screening.render import (
 from tantra_examples.sip import (
     SipPortfolioStrategy,
     allocation_weights,
+    calculate_xirr,
     simulate_portfolio_sip,
 )
 
@@ -116,6 +122,336 @@ __all__ = ["ChainedScreenerSipExample", "SipPortfolioStrategy", "main"]
 logger = logging.getLogger(__name__)
 console = Console()
 err_console = Console(stderr=True)
+
+
+def _resolve_catalog_dir(data_dir: Path | None, timeframe: str, exchange: str) -> Path | None:
+    """Return legacy ``catalog/<timeframe>/<exchange>`` if present, else ``None``."""
+    if data_dir is not None:
+        candidate = Path(data_dir) / "catalog" / timeframe / exchange
+        if candidate.is_dir():
+            return candidate.resolve()
+        try:
+            return find_catalog_path(data_dir)
+        except FileNotFoundError:
+            return None
+    root = find_data_root(REPO_ROOT)
+    candidate = root / "catalog" / timeframe / exchange
+    if candidate.is_dir():
+        return candidate.resolve()
+    try:
+        return find_catalog_path()
+    except FileNotFoundError:
+        return None
+
+
+def _latest_market_date_v3(data_root: Path, exchange: str) -> dt.date:
+    """Resolve the latest trading date from Lakehouse v3 ``views/`` or ``ParquetBarStore``."""
+    tf_dir = (
+        data_root
+        / "views"
+        / "market"
+        / "bars"
+        / f"exchange={exchange}"
+        / "asset_class=equity"
+        / "timeframe=1d"
+    )
+    if tf_dir.is_dir():
+        years = sorted(p for p in tf_dir.iterdir() if p.is_dir() and p.name.startswith("year="))
+        for yr in reversed(years):
+            parquets = sorted(yr.glob("*.parquet"))
+            if parquets:
+                con = duckdb.connect(":memory:")
+                try:
+                    row = con.execute(
+                        "SELECT max(trade_date) FROM read_parquet(?)",
+                        [[str(p) for p in parquets]],
+                    ).fetchone()
+                    if row and row[0] is not None:
+                        return (
+                            row[0]
+                            if isinstance(row[0], dt.date)
+                            else dt.date.fromisoformat(str(row[0]))
+                        )
+                finally:
+                    con.close()
+    closes = load_daily_closes(data_root, ["RELIANCE", "TCS", "INFY"], exchange=exchange)
+    if closes:
+        return max(closes.keys())
+    return dt.datetime.now(dt.UTC).date()
+
+
+def _resolve_reference_members(
+    data_root: Path, universe: str, as_of_date: dt.date, exchange: str
+) -> list[str]:
+    """Read ``reference/index_membership`` Parquet snapshot for ``universe``."""
+    ref_dir = data_root / "reference" / "index_membership"
+    if not ref_dir.is_dir():
+        return []
+    snapshots = sorted(p for p in ref_dir.iterdir() if p.is_dir() and p.name.startswith("date="))
+    if not snapshots:
+        return []
+    target_norm = universe.lower().replace("_", "")
+    snap_glob = str(snapshots[-1] / "*.parquet")
+    con = duckdb.connect(":memory:")
+    try:
+        rows = con.execute(
+            """
+            SELECT DISTINCT symbol
+            FROM read_parquet(?)
+            WHERE lower(replace(index_id, '_', '')) = ?
+              AND upper(exchange) = upper(?)
+              AND from_date <= ?
+              AND (to_date IS NULL OR to_date >= ?)
+            ORDER BY symbol
+            """,
+            [snap_glob, target_norm, exchange, as_of_date, as_of_date],
+        ).fetchall()
+        if not rows:
+            rows = con.execute(
+                """
+                SELECT DISTINCT symbol
+                FROM read_parquet(?)
+                WHERE lower(replace(index_id, '_', '')) = ?
+                  AND upper(exchange) = upper(?)
+                ORDER BY symbol
+                """,
+                [snap_glob, target_norm, exchange],
+            ).fetchall()
+    finally:
+        con.close()
+    return [str(r[0]) for r in rows]
+
+
+def _screen_v3(
+    data_root: Path,
+    universe: str,
+    asof_date: dt.date,
+    train_years: int,
+    top: int,
+    exchange: str,
+) -> list[dict[str, Any]]:
+    """Rank ``reference/index_membership`` constituents using Lakehouse v3 ``load_daily_closes``."""
+    members = _resolve_reference_members(data_root, universe, asof_date, exchange)
+    if not members:
+        return []
+    start_d = asof_date - dt.timedelta(days=max(1, train_years) * 366)
+    closes = load_daily_closes(data_root, members, exchange=exchange, start=start_d, end=asof_date)
+    if not closes:
+        return []
+    sorted_dates = sorted(closes.keys())
+    scored: list[dict[str, Any]] = []
+    for sym in members:
+        series = [closes[d][sym] for d in sorted_dates if sym in closes[d]]
+        if len(series) < 2 or series[0] <= Decimal("0"):
+            continue
+        latest = series[-1]
+        oldest = series[0]
+        high52 = max(series[-252:])
+        low52 = min(series[-252:])
+        train_ret = float((latest - oldest) / oldest * Decimal("100"))
+        one_y_base = series[max(0, len(series) - 252)]
+        ret_1y = float((latest - one_y_base) / one_y_base * Decimal("100"))
+        pct_from_high = float((latest - high52) / high52 * Decimal("100")) if high52 > 0 else 0.0
+        pct_from_low = float((latest - low52) / low52 * Decimal("100")) if low52 > 0 else 0.0
+        cand = symbol_stub(sym, asof_date)
+        cand.update(
+            {
+                "close": float(latest),
+                "ret_1y": round(ret_1y, 2),
+                "train_ret_pct": round(train_ret, 2),
+                "pct_from_high": round(pct_from_high, 2),
+                "pct_from_low": round(pct_from_low, 2),
+                "low52": float(low52),
+                "mb_score": round(max(0.0, train_ret), 2),
+            }
+        )
+        scored.append(cand)
+    scored.sort(key=lambda c: c["train_ret_pct"], reverse=True)
+    return scored[:top] if top > 0 else scored
+
+
+def _simulate_portfolio_sip_v3(
+    data_root: Path,
+    symbols: list[str],
+    start_date: dt.date,
+    end_date: dt.date,
+    *,
+    initial_capital: float | None,
+    monthly_sip: float | None,
+    sip_mode: str,
+    weights: dict[str, float] | None,
+    exchange: str,
+) -> dict[str, Any]:
+    """Forward SIP simulation backed by ``load_daily_bars`` (Lakehouse v3)."""
+    cal_months = max(
+        1, (end_date.year - start_date.year) * 12 + (end_date.month - start_date.month)
+    )
+    if not symbols:
+        return {
+            "summary": {
+                "candidate_count": 0,
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "window_months": cal_months,
+                "initial_capital": 0.0,
+                "monthly_sip": monthly_sip or 0.0,
+                "portfolio_monthly_sip": monthly_sip or 0.0,
+                "monthly_sip_per_stock": 0.0,
+                "sip_amount": monthly_sip or 0.0,
+                "sip_mode": sip_mode,
+                "total_sip_invested": 0.0,
+                "total_invested": 0.0,
+                "total_value": 0.0,
+                "total_profit": 0.0,
+                "portfolio_multiple": 1.0,
+                "portfolio_xirr": None,
+                "unpriced_symbols": [],
+                "skipped_symbols": [],
+                "delisted_symbols": [],
+            },
+            "stocks": [],
+        }
+
+    instruments = [InstrumentId(s, exchange) for s in symbols]
+    bars = load_daily_bars(
+        data_root, instruments, start=start_date + dt.timedelta(days=1), end=end_date
+    )
+    by_sym: dict[str, list[tuple[dt.date, float, float]]] = {}
+    for b in bars:
+        by_sym.setdefault(b.instrument_id.symbol, []).append(
+            (ts_to_date(b.ts), float(b.open), float(b.close))
+        )
+
+    n_syms = len(symbols)
+    eff_w: dict[str, float] = {}
+    if weights:
+        sw = sum(weights.get(s, 0.0) for s in symbols)
+        if sw > 0:
+            eff_w = {s: weights.get(s, 0.0) / sw for s in symbols}
+    if not eff_w:
+        eff_w = {s: 1.0 / n_syms for s in symbols}
+
+    if monthly_sip is not None and monthly_sip > 0:
+        port_sip = float(monthly_sip) if sip_mode == "portfolio" else float(monthly_sip) * n_syms
+    elif initial_capital is None or initial_capital <= 0:
+        port_sip = 10000.0
+    else:
+        port_sip = 0.0
+    init_cap = (
+        float(initial_capital) if initial_capital is not None and initial_capital > 0 else 0.0
+    )
+
+    stocks: list[dict[str, Any]] = []
+    unpriced: list[str] = []
+    all_flows: list[tuple[dt.date, float]] = []
+    total_sip_inv = 0.0
+    total_inv = 0.0
+    total_val = 0.0
+
+    for sym in symbols:
+        w = eff_w[sym]
+        series = by_sym.get(sym, [])
+        if not series:
+            unpriced.append(sym)
+            alloc_init = init_cap * w
+            total_inv += alloc_init
+            total_val += alloc_init
+            stocks.append(
+                {
+                    "symbol": sym,
+                    "weight_pct": round(w * 100.0, 2),
+                    "shares": 0.0,
+                    "total_invested": round(alloc_init, 2),
+                    "final_price": 0.0,
+                    "final_val": round(alloc_init, 2),
+                    "profit": 0.0,
+                    "lump_multiple": 1.0,
+                    "sip_multiple": 1.0,
+                    "peak_multiple": 1.0,
+                    "xirr_pct": 0.0,
+                    "status": "unpriced",
+                }
+            )
+            continue
+
+        shares = 0.0
+        sym_inv = 0.0
+        sym_flows: list[tuple[dt.date, float]] = []
+        if init_cap > 0:
+            amt = init_cap * w
+            d0, op0, _ = series[0]
+            if op0 > 0:
+                shares += amt / op0
+            sym_inv += amt
+            sym_flows.append((d0, -amt))
+            all_flows.append((d0, -amt))
+
+        if port_sip > 0:
+            seen_months: set[tuple[int, int]] = set()
+            for d, op, _ in series:
+                ym = (d.year, d.month)
+                if ym in seen_months or op <= 0:
+                    continue
+                seen_months.add(ym)
+                amt = port_sip * w
+                shares += amt / op
+                sym_inv += amt
+                total_sip_inv += amt
+                sym_flows.append((d, -amt))
+                all_flows.append((d, -amt))
+
+        last_d, _, last_close = series[-1]
+        first_open = series[0][1]
+        peak_close = max(px for _, _, px in series)
+        val = shares * last_close
+        profit = val - sym_inv
+        sym_flows.append((last_d, val))
+        xirr = calculate_xirr(sym_flows)
+        total_inv += sym_inv
+        total_val += val
+        stocks.append(
+            {
+                "symbol": sym,
+                "weight_pct": round(w * 100.0, 2),
+                "shares": round(shares, 4),
+                "total_invested": round(sym_inv, 2),
+                "final_price": round(last_close, 2),
+                "final_val": round(val, 2),
+                "profit": round(profit, 2),
+                "lump_multiple": round(last_close / first_open, 2) if first_open > 0 else 1.0,
+                "sip_multiple": round(val / sym_inv, 2) if sym_inv > 0 else 1.0,
+                "peak_multiple": round(peak_close / first_open, 2) if first_open > 0 else 1.0,
+                "xirr_pct": round(xirr, 2) if xirr is not None else 0.0,
+                "status": "ok",
+            }
+        )
+
+    all_flows.append((end_date, total_val))
+    port_xirr = calculate_xirr(all_flows) if total_inv > 0 else None
+    return {
+        "summary": {
+            "candidate_count": len(symbols),
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "window_months": cal_months,
+            "initial_capital": round(init_cap, 2),
+            "monthly_sip": round(port_sip, 2),
+            "portfolio_monthly_sip": round(port_sip, 2),
+            "monthly_sip_per_stock": round(port_sip / n_syms, 2) if n_syms else 0.0,
+            "sip_amount": round(port_sip, 2),
+            "sip_mode": sip_mode,
+            "total_sip_invested": round(total_sip_inv, 2),
+            "total_invested": round(total_inv, 2),
+            "total_value": round(total_val, 2),
+            "total_profit": round(total_val - total_inv, 2),
+            "portfolio_multiple": round(total_val / total_inv, 2) if total_inv > 0 else 1.0,
+            "portfolio_xirr": round(port_xirr, 2) if port_xirr is not None else None,
+            "unpriced_symbols": unpriced,
+            "skipped_symbols": [],
+            "delisted_symbols": [],
+        },
+        "stocks": stocks,
+    }
 
 
 class ChainedScreenerSipExample(TantraExample):
@@ -169,18 +505,14 @@ class ChainedScreenerSipExample(TantraExample):
 
     def run(self) -> Any:
         """Execute Stage 1 screening and Stage 2 forward backtesting."""
-        # 1. Resolve catalog path
-        try:
-            if self.data_dir:
-                catalog_dir = find_catalog_path(self.data_dir)
-            else:
-                candidate = self.store.data_dir / "catalog" / self.timeframe / self.exchange
-                catalog_dir = candidate if candidate.is_dir() else find_catalog_path()
-        except FileNotFoundError as exc:
-            err_console.print(f"[red]Error:[/red] {exc}")
-            return 1
-
-        latest_data_date = get_latest_market_date(catalog_dir)
+        # 1. Resolve catalog path (with Lakehouse v3 fallback when catalog/1D/NSE is absent)
+        data_root = Path(self.data_dir) if self.data_dir is not None else find_data_root(REPO_ROOT)
+        catalog_dir = _resolve_catalog_dir(self.data_dir, self.timeframe, self.exchange)
+        latest_data_date = (
+            get_latest_market_date(catalog_dir)
+            if catalog_dir is not None
+            else _latest_market_date_v3(data_root, self.exchange)
+        )
 
         # 2. Resolve in-sample date (asof) and terminal backtest date
         try:
@@ -227,17 +559,27 @@ class ChainedScreenerSipExample(TantraExample):
                 )
 
         if not target_symbols and not screened:
-            candidates = run_screener(
-                self.strategy,
-                catalog_dir,
-                asof_eval_date,
-                self.train_years,
-                self.top,
-                self.graham_mode,
-                max_stale_days=self.max_stale_days,
-                allow_missing=self.allow_missing,
-                fiscal_lag_days=self.fiscal_lag_days,
-            )
+            if catalog_dir is not None:
+                candidates = run_screener(
+                    self.strategy,
+                    catalog_dir,
+                    asof_eval_date,
+                    self.train_years,
+                    self.top,
+                    self.graham_mode,
+                    max_stale_days=self.max_stale_days,
+                    allow_missing=self.allow_missing,
+                    fiscal_lag_days=self.fiscal_lag_days,
+                )
+            else:
+                candidates = _screen_v3(
+                    data_root,
+                    self.universe_name,
+                    asof_eval_date,
+                    self.train_years,
+                    self.top,
+                    self.exchange,
+                )
             target_symbols = [c["symbol"] for c in candidates]
             screened = True
             err_console.print(
@@ -297,16 +639,29 @@ class ChainedScreenerSipExample(TantraExample):
         weights = allocation_weights(self.allocation, candidates)
 
         # 4. Stage 2: Out-of-Sample Forward Backtest (initial capital on asof + monthly SIP)
-        portfolio_results = simulate_portfolio_sip(
-            catalog_dir=catalog_dir,
-            symbols=target_symbols,
-            start_date=asof_eval_date,
-            end_date=end_eval_date,
-            initial_capital=init_capital_val,
-            monthly_sip=self.sip_amount,
-            sip_mode=self.sip_mode,
-            weights=weights,
-        )
+        if catalog_dir is not None:
+            portfolio_results = simulate_portfolio_sip(
+                catalog_dir=catalog_dir,
+                symbols=target_symbols,
+                start_date=asof_eval_date,
+                end_date=end_eval_date,
+                initial_capital=init_capital_val,
+                monthly_sip=self.sip_amount,
+                sip_mode=self.sip_mode,
+                weights=weights,
+            )
+        else:
+            portfolio_results = _simulate_portfolio_sip_v3(
+                data_root,
+                target_symbols,
+                asof_eval_date,
+                end_eval_date,
+                initial_capital=init_capital_val,
+                monthly_sip=self.sip_amount,
+                sip_mode=self.sip_mode,
+                weights=weights,
+                exchange=self.exchange,
+            )
 
         combined_output = {
             "asof_date": asof_eval_date.isoformat(),

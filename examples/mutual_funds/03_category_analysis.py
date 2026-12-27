@@ -35,9 +35,12 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import SYMBOL, Column, render
+
 from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.metrics import max_drawdown, sharpe_ratio
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -155,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", type=lambda s: dt.date.fromisoformat(s), default=None)
     parser.add_argument("--min-history-days", type=int, default=500)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         category=args.category,
@@ -164,7 +169,45 @@ def main(argv: list[str] | None = None) -> int:
         min_history_days=args.min_history_days,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("scheme_code", "Code", style=SYMBOL),
+            Column("scheme_name", "Scheme", style="white", max_width=32),
+            Column(
+                "cagr_1y",
+                "1Y CAGR",
+                align="right",
+                style="cyan",
+                fmt=lambda v: f"{float(v) * 100:+.2f}%",
+            ),
+            Column(
+                "cagr_3y",
+                "3Y CAGR",
+                align="right",
+                style="green",
+                fmt=lambda v: f"{float(v) * 100:+.2f}%",
+            ),
+            Column(
+                "max_drawdown_pct",
+                "Max DD",
+                align="right",
+                style="red",
+                fmt=lambda v: f"{float(v):.2f}%",
+            ),
+            Column(
+                "sharpe", "Sharpe", align="right", style="yellow", fmt=lambda v: f"{float(v):.2f}"
+            ),
+            Column("quartile", "Quartile", style="magenta"),
+        ]
+        render(
+            result["schemes"],
+            cols,
+            opts.fmt,
+            title=f"AMFI Category Analysis ({args.category} | {result['analyzed_schemes']} funds)",
+            width=opts.width,
+        )
     return 0
 
 

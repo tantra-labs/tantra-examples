@@ -45,10 +45,12 @@ from typing import Any
 from tantra.adapters.errors import AdapterError
 from tantra.adapters.registry import default_registry
 from tantra.adapters.testing import FakeAdapter
+from tantra.display import Column, render
 from tantra.instrument import InstrumentId
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 #: The fake's whole history: five bars, one minute apart from this instant, UTC.
 _SESSION_START = dt.datetime(2025, 6, 2, 9, 15, tzinfo=dt.UTC)
@@ -183,7 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--end", default=None, help="tz-aware ISO end of the window (exclusive)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(
@@ -197,7 +201,28 @@ def main(argv: list[str] | None = None) -> int:
     except (AdapterError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("date", "Timestamp", style="cyan"),
+            Column("open", "Open", align="right", style="white", fmt=lambda v: f"{v:,.2f}"),
+            Column("high", "High", align="right", style="green", fmt=lambda v: f"{v:,.2f}"),
+            Column("low", "Low", align="right", style="red", fmt=lambda v: f"{v:,.2f}"),
+            Column("close", "Close", align="right", style="bold yellow", fmt=lambda v: f"{v:,.2f}"),
+            Column("volume", "Volume", align="right", style="dim", fmt=lambda v: f"{v:,}"),
+        ]
+        inst = result["instrument"]
+        render(
+            result["bars"],
+            cols,
+            opts.fmt,
+            title=(
+                f"{inst['symbol']}.{inst['exchange']} "
+                f"{result['timeframe']} ({result['count']} bars)"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

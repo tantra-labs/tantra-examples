@@ -16,12 +16,16 @@ Pitfalls::
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from tantra.display import Column, render
 from tantra.quant import ols, std_dev
 
 from tantra_examples import SampleInstruments, synthetic_bars
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, format_inr, resolve_output
 
 DECIMAL_8 = Decimal("0.00000001")
 ALPHA = Decimal("0.5")
@@ -113,18 +117,21 @@ def _normal_quantile(p: Decimal) -> Decimal:
     return Decimal(str(0.5 * (lo + hi))).quantize(DECIMAL_8, rounding=ROUND_HALF_UP)
 
 
-def main() -> dict[str, object]:
-    instrument = SampleInstruments.NIFTY50
-    bars = synthetic_bars(instrument.value, days=120, seed=11)
+def main(
+    symbol: str = SampleInstruments.NIFTY50.value,
+    days: int = 120,
+    seed: int = 11,
+    horizon: int = 10,
+) -> dict[str, object]:
+    bars = synthetic_bars(symbol, days=days, seed=seed)
     prices = [bar.close for bar in bars]
 
     fit = fit_theta(prices)
-    horizon = 10
     point = forecast(fit, horizon)
     lower, upper = prediction_interval(point, fit.resid_std, Decimal("0.80"))
 
     return {
-        "instrument": instrument.value,
+        "instrument": symbol,
         "observations": len(prices),
         "horizon": horizon,
         "last_price": str(prices[-1]),
@@ -138,5 +145,41 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument(
+        "--symbol", default=SampleInstruments.NIFTY50.value, help="Instrument symbol"
+    )
+    parser.add_argument("--days", type=int, default=120, help="Number of synthetic bars")
+    parser.add_argument("--seed", type=int, default=11, help="Deterministic RNG seed")
+    parser.add_argument("--horizon", type=int, default=10, help="Forecast horizon steps")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(symbol=args.symbol, days=args.days, seed=args.seed, horizon=args.horizon)
+    pts = res["point_forecast"]
+    lows = res["interval_lower"]
+    highs = res["interval_upper"]
+    assert isinstance(pts, list) and isinstance(lows, list) and isinstance(highs, list)
+    rows = [
+        {"step": i + 1, "lower": lo, "point": pt, "upper": hi}
+        for i, (lo, pt, hi) in enumerate(zip(lows, pts, highs, strict=True))
+    ]
+    render(
+        rows,
+        [
+            Column("step", "Step", align="right", style="cyan"),
+            Column("lower", "80% Lower", align="right", style="red", fmt=format_inr),
+            Column("point", "Point Forecast", align="right", style="bold green", fmt=format_inr),
+            Column("upper", "80% Upper", align="right", style="yellow", fmt=format_inr),
+        ],
+        opts.fmt,
+        title=f"Theta Forecast ({args.symbol} | Last={format_inr(res['last_price'])})",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

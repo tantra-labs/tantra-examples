@@ -32,15 +32,19 @@ Pitfalls::
 
 from __future__ import annotations
 
-import json
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.ai.ask import translate_query
 from tantra.ai.decision import guard_llm_decision
 from tantra.ai.llm.provider import ScriptedFakeLlm
+from tantra.display import Column, render
 from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent
+
+from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["HYPOTHESES", "main", "run"]
 
@@ -51,11 +55,12 @@ HYPOTHESES: list[tuple[str, str]] = [
 ]
 
 
-def run() -> dict[str, Any]:
+def run(symbol_name: str = "NIFTY", quantity: str = "100") -> dict[str, Any]:
     """One deterministic pass: translate each hypothesis and guard its order decision."""
-    symbol = InstrumentId("NIFTY", "NSE")
-    intent = OrderIntent.market_buy(symbol, 100.0)
-    stop_loss = OrderIntent.stop_sell(symbol, 100.0, 95.0)
+    symbol = InstrumentId(symbol_name, "NSE")
+    qty_d = Decimal(str(quantity))
+    intent = OrderIntent.market_buy(symbol, qty_d)
+    stop_loss = OrderIntent.stop_sell(symbol, qty_d, Decimal("95"))
 
     results: list[dict[str, Any]] = []
     for name, filter_text in HYPOTHESES:
@@ -65,7 +70,7 @@ def run() -> dict[str, Any]:
             {
                 "order_id": f"loop-{len(results)}",
                 "decision": "approve",
-                "decided_quantity": 100.0,
+                "decided_quantity": float(qty_d),
                 "rationale": name,
             },
             intent,
@@ -108,7 +113,39 @@ def run() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    print(json.dumps(run(), indent=2, default=str))
+    parser = make_parser(__doc__)
+    parser.add_argument("--symbol", default="NIFTY", help="Symbol to guard (default: NIFTY)")
+    parser.add_argument("--quantity", default="100", help="Order quantity (default: 100)")
+    add_out_arg(parser)
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    result = run(symbol_name=args.symbol, quantity=args.quantity)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            {
+                "hypothesis": r["hypothesis"],
+                "filter_text": r["filter_text"],
+                "repairs": r["repair_count"],
+                "effective_qty": r["guard"]["effective_quantity"],
+            }
+            for r in result["results"]
+        ]
+        render(
+            rows,
+            [
+                Column("hypothesis", "Hypothesis", style="bold cyan", max_width=32),
+                Column("filter_text", "Filter", style="green", max_width=36),
+                Column("repairs", "Repairs", align="right", style="yellow"),
+                Column("effective_qty", "Guarded Qty", align="right", style="magenta"),
+            ],
+            opts.fmt,
+            title=f"Autoresearch Loop ({args.symbol} | trials={result['trials']})",
+            width=opts.width,
+        )
     return 0
 
 

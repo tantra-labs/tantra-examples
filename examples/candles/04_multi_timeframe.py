@@ -53,11 +53,13 @@ from tantra.adapters.errors import AdapterNotFound
 from tantra.adapters.registry import default_registry
 from tantra.adapters.testing import FakeAdapter
 from tantra.bar import Bar
+from tantra.display import Column, render
 from tantra.instrument import InstrumentId
 
 from tantra_examples.bars import aggregate, bucket_start
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 _INSTRUMENT = InstrumentId("RELIANCE", "NSE")
 _SOURCE_TIMEFRAME = "1m"
@@ -91,13 +93,15 @@ def _build(adapter_name: str, config: dict[str, str]) -> Any:
     return _registry().create(adapter_name, **settings)
 
 
-async def _fetch_bars(adapter_name: str, config: dict[str, str]) -> list[Bar]:
+async def _fetch_bars(
+    adapter_name: str, config: dict[str, str], instrument: InstrumentId = _INSTRUMENT
+) -> list[Bar]:
     """Fetch the one source series every view below is derived from."""
     adapter = _build(adapter_name, config)
     await adapter.connect()
     try:
         return await adapter.historical_bars(
-            _INSTRUMENT,
+            instrument,
             timeframe=_SOURCE_TIMEFRAME,
             start=_START,
             end=_END,
@@ -194,13 +198,19 @@ def _ends(bars: list[Bar], timeframe: str) -> tuple[int, int]:
     return bucket_start(min(stamps), timeframe), bucket_start(max(stamps), timeframe)
 
 
-def run(*, adapter: str = "fake", config: dict[str, str] | None = None) -> dict[str, Any]:
+def run(
+    *,
+    adapter: str = "fake",
+    config: dict[str, str] | None = None,
+    symbol: str = "RELIANCE",
+) -> dict[str, Any]:
     """Fetch ``1m`` once, derive every view from it, and check the views align.
 
     Shape (documented in the module docstring): the fetch metadata, one section per
     timeframe, and the ``alignment`` block.
     """
-    source = asyncio.run(_fetch_bars(adapter, config or {}))
+    instrument = InstrumentId(symbol, "NSE")
+    source = asyncio.run(_fetch_bars(adapter, config or {}, instrument))
     views: dict[str, list[Bar]] = {_SOURCE_TIMEFRAME: source}
     for timeframe in _VIEWS[1:]:
         views[timeframe] = aggregate(source, timeframe)
@@ -211,7 +221,7 @@ def run(*, adapter: str = "fake", config: dict[str, str] | None = None) -> dict[
     return jsonable(
         {
             "adapter": adapter,
-            "instrument": _INSTRUMENT,
+            "instrument": instrument,
             "source_timeframe": _SOURCE_TIMEFRAME,
             "timeframes": list(views),
             **{timeframe: _section(bars) for timeframe, bars in views.items()},
@@ -233,16 +243,75 @@ def _parse_config(pairs: list[str]) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     parser.add_argument("--adapter", default="fake", help="registered adapter name")
+    parser.add_argument(
+        "--symbol", default="RELIANCE", help="symbol to inspect (default: RELIANCE)"
+    )
     parser.add_argument("--config", action="append", default=[], metavar="KEY=VALUE")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
-        result = run(adapter=args.adapter, config=_parse_config(args.config))
+        result = run(adapter=args.adapter, config=_parse_config(args.config), symbol=args.symbol)
     except AdapterNotFound as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        summary_rows = [
+            {
+                "timeframe": tf,
+                "bar_count": result[tf]["bar_count"],
+                "volume": result[tf]["volume"],
+                "first_date": result[tf]["first_date"] or "-",
+                "last_date": result[tf]["last_date"] or "-",
+            }
+            for tf in result["timeframes"]
+        ]
+        render(
+            summary_rows,
+            [
+                Column("timeframe", "Timeframe", style="bold cyan"),
+                Column("bar_count", "Bars", align="right", style="green"),
+                Column(
+                    "volume",
+                    "Volume",
+                    align="right",
+                    style="yellow",
+                    fmt=lambda v: f"{int(float(v)):,}",
+                ),
+                Column("first_date", "First", style="dim"),
+                Column("last_date", "Last", style="dim"),
+            ],
+            opts.fmt,
+            title=f"Multi-Timeframe Views ({result['instrument']['symbol']})",
+            width=opts.width,
+        )
+        align_rows = [
+            {
+                "pair": pair,
+                "aligned": str(info["aligned"]),
+                "covered": str(info["covered"]),
+                "fold_match": str(info["fold_match"]),
+                "span_match": str(info["span_match"]),
+            }
+            for pair, info in result["alignment"].items()
+        ]
+        render(
+            align_rows,
+            [
+                Column("pair", "Pair", style="magenta"),
+                Column("aligned", "Aligned", style="bold green"),
+                Column("covered", "Covered", style="cyan"),
+                Column("fold_match", "Fold Match", style="cyan"),
+                Column("span_match", "Span Match", style="cyan"),
+            ],
+            opts.fmt,
+            title="Alignment Invariants",
+            width=opts.width,
+        )
     return 0
 
 

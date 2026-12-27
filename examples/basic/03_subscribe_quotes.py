@@ -48,10 +48,12 @@ from tantra.adapters.errors import AdapterNotFound, CapabilityError
 from tantra.adapters.models import StreamMode
 from tantra.adapters.registry import default_registry
 from tantra.adapters.testing import FakeAdapter
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 #: The two instruments the fake adapter serves; a real run picks its own.
 _INSTRUMENTS = (InstrumentId("RELIANCE", "NSE"), InstrumentId("TCS", "NSE"))
@@ -92,7 +94,9 @@ def _refusals(adapter: Any) -> dict[str, str]:
     return {}
 
 
-def _advance(adapter: Any, advances: int) -> None:
+def _advance(
+    adapter: Any, advances: int, instruments: tuple[InstrumentId, ...] = _INSTRUMENTS
+) -> None:
     """Move the fake's feed ``advances`` times per subscribed instrument.
 
     ``advance_prices`` is a ``FakeAdapter`` test affordance, not part of the adapter
@@ -102,11 +106,15 @@ def _advance(adapter: Any, advances: int) -> None:
     if not isinstance(adapter, FakeAdapter):
         return
     for _ in range(advances):
-        for instrument_id in _INSTRUMENTS:
+        for instrument_id in instruments:
             adapter.advance_prices(instrument_id)
 
 
-async def _stream(adapter: Any, advances: int = 2) -> dict[str, Any]:
+async def _stream(
+    adapter: Any,
+    advances: int = 2,
+    instruments: tuple[InstrumentId, ...] = _INSTRUMENTS,
+) -> dict[str, Any]:
     """Connect, subscribe, let the feed move, then release everything on the way out.
 
     Both handles are dropped in a ``finally``: a callback that raises mid-stream still
@@ -116,13 +124,13 @@ async def _stream(adapter: Any, advances: int = 2) -> dict[str, Any]:
     try:
         ticks: list[Any] = []
         subscription = await adapter.subscribe(
-            instruments=_INSTRUMENTS, mode=StreamMode.QUOTE, callback=ticks.append
+            instruments=instruments, mode=StreamMode.QUOTE, callback=ticks.append
         )
         try:
-            _advance(adapter, advances)
+            _advance(adapter, advances, instruments)
         finally:
             await adapter.unsubscribe(subscription.id)
-        snapshot = await adapter.quote(_INSTRUMENTS[0])
+        snapshot = await adapter.quote(instruments[0])
         return {
             "adapter": adapter.name,
             "advances": advances,
@@ -136,11 +144,22 @@ async def _stream(adapter: Any, advances: int = 2) -> dict[str, Any]:
 
 
 def run(
-    adapter: str = "fake", config: dict[str, str] | None = None, advances: int = 2
+    adapter: str = "fake",
+    config: dict[str, str] | None = None,
+    advances: int = 2,
+    symbols: tuple[str, ...] | None = None,
+    exchange: str = "NSE",
 ) -> dict[str, Any]:
     """Stream quotes and take a snapshot, returning a JSON-serializable, deterministic
     result (shape documented in the module docstring)."""
-    return asyncio.run(_stream(_registry().create(adapter, **(config or {})), advances))
+    instruments = (
+        tuple(InstrumentId(s.strip().upper(), exchange) for s in symbols if s.strip())
+        if symbols
+        else _INSTRUMENTS
+    )
+    return asyncio.run(
+        _stream(_registry().create(adapter, **(config or {})), advances, instruments)
+    )
 
 
 def _parse_config(pairs: list[str]) -> dict[str, str]:
@@ -160,15 +179,52 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--advances", type=int, default=2, help="price advances per instrument (fake only)"
     )
+    parser.add_argument(
+        "--symbols",
+        default="RELIANCE,TCS",
+        help="comma-separated symbols to subscribe (default: RELIANCE,TCS)",
+    )
+    parser.add_argument("--exchange", default="NSE", help="exchange code (default: NSE)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
+    symbols = tuple(s.strip() for s in args.symbols.split(",") if s.strip())
     try:
-        result = run(args.adapter, _parse_config(args.config), args.advances)
+        result = run(
+            args.adapter,
+            _parse_config(args.config),
+            args.advances,
+            symbols=symbols,
+            exchange=args.exchange,
+        )
     except AdapterNotFound as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            *result["ticks"],
+            {**result["snapshot"], "symbol": f"{result['snapshot']['symbol']} (snap)"},
+        ]
+        cols = [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("exchange", "Exchange", style="magenta"),
+            Column("bid_price", "Bid", align="right", style="cyan", fmt=lambda v: f"{v:,.2f}"),
+            Column("ask_price", "Ask", align="right", style="yellow", fmt=lambda v: f"{v:,.2f}"),
+            Column("mid_price", "Mid", align="right", style="green", fmt=lambda v: f"{v:,.2f}"),
+            Column("bid_size", "Bid Sz", align="right", style="dim"),
+            Column("ask_size", "Ask Sz", align="right", style="dim"),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=f"Quote Stream & Snapshot ({result['adapter']})",
+            width=opts.width,
+        )
     return 0
 
 

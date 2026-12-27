@@ -55,6 +55,7 @@ from typing import Any
 
 from tantra.bar import Bar
 from tantra.coverage import CoverageRecord, CoverageStatus, DateInterval
+from tantra.display import Column, render
 from tantra.instrument import InstrumentId
 from tantra.store import ParquetBarStore
 from tantra_data.loaders.nse import parse_bhavcopy_csv
@@ -62,6 +63,7 @@ from tantra_data.loaders.nse import parse_bhavcopy_csv
 from tantra_examples.base import ts_to_date
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 EXCHANGE = "NSE"
 TIMEFRAME = "1D"
@@ -222,15 +224,46 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Parquet store root (default: <repo>/output/02_import_nse_bhavcopy)",
     )
+    parser.add_argument("--exchange", default=EXCHANGE, help="Exchange code (default: NSE)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(args.data_dir)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            {
+                "dialect": f["dialect"],
+                "rows_parsed": f["rows_parsed"],
+                "dropped_series": ", ".join(f["dropped_series"]) or "-",
+                "notes": f["notes"],
+            }
+            for f in result["fixtures"]
+        ]
+        cols = [
+            Column("dialect", "Dialect", style="bold cyan"),
+            Column("rows_parsed", "Parsed", align="right", style="green"),
+            Column("dropped_series", "Dropped Series", style="yellow"),
+            Column("notes", "Notes", style="dim", max_width=56),
+        ]
+        store_info = result["store"]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"NSE Bhavcopy Import ({args.exchange} | "
+                f"Stored={store_info['stored']}, Read={store_info['read']})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

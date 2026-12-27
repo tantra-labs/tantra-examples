@@ -38,8 +38,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 
 def _schema_path() -> Path:
@@ -86,12 +89,33 @@ def run() -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
+    parser.add_argument("--filter", default=None, help="Filter tools by name substring")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run()
+    if args.filter:
+        q = args.filter.lower()
+        result["tools"] = [t for t in result["tools"] if q in (t.get("name") or "").lower()]
+        result["tool_count"] = len(result["tools"])
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("name", "Tool", style="bold cyan"),
+            Column("read_only", "Read-Only", style="green"),
+            Column("description", "Description", style="white", max_width=56),
+        ]
+        render(
+            result["tools"],
+            cols,
+            opts.fmt,
+            title=f"MCP Gateway Tools ({result['tool_count']})",
+            width=opts.width,
+        )
     return 0
 
 

@@ -34,6 +34,7 @@ from decimal import Decimal
 from typing import Any
 
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Atr, Rsi, Sma
 from tantra.optimizer import (
     ParetoPoint,
@@ -44,7 +45,12 @@ from tantra.optimizer import (
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
-from tantra_examples.output import print_data_source_banner
+from tantra_examples.output import (
+    OutputFormat,
+    add_output_args,
+    print_data_source_banner,
+    resolve_output,
+)
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -361,7 +367,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--population", type=int, default=50)
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         bars=args.bars,
@@ -370,7 +378,43 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = result["pareto_frontier"] or [
+            {
+                "fast": result["best_params"].get("fast", 0),
+                "slow": result["best_params"].get("slow", 0),
+                "return_pct": 0.0,
+                "max_dd_pct": 0.0,
+                "sharpe": result["best_fitness"],
+                "sortino": 0.0,
+                "profit_factor": 0.0,
+                "n_trades": 0,
+            }
+        ]
+        cols = [
+            Column("fast", "Fast", align="right", style="cyan"),
+            Column("slow", "Slow", align="right", style="cyan"),
+            Column(
+                "return_pct", "Return %", align="right", style="green", fmt=lambda v: f"{v:+.2f}%"
+            ),
+            Column("max_dd_pct", "Max DD %", align="right", style="red", fmt=lambda v: f"{v:.2f}%"),
+            Column(
+                "sharpe", "Sharpe", align="right", style="bold yellow", fmt=lambda v: f"{v:.2f}"
+            ),
+            Column("n_trades", "Trades", align="right", style="magenta"),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"GA Pareto Frontier (evals={result['total_evaluations']}, "
+                f"best={result['best_fitness']:.3f})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

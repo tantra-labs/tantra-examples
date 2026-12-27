@@ -45,7 +45,10 @@ import random
 import sys
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -203,7 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vol", type=float, default=0.01)
     parser.add_argument("--quote-size", type=float, default=50.0)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         steps=args.steps,
@@ -218,7 +223,28 @@ def main(argv: list[str] | None = None) -> int:
         quote_size=args.quote_size,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        rows = [
+            {"metric": "Quote Steps", "value": str(s["quote_steps"])},
+            {"metric": "Paused Steps", "value": str(s["paused_steps"])},
+            {"metric": "Fills", "value": str(s["fill_count"])},
+            {"metric": "Final Inventory", "value": f"{s['final_inventory']:.1f}"},
+            {"metric": "Final Mid", "value": format_inr(s["final_mid"])},
+            {"metric": "MTM PnL", "value": format_inr(s["mark_to_market_pnl"])},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"Avellaneda-Stoikov Market Maker (steps={args.steps})",
+            width=opts.width,
+        )
     return 0
 
 

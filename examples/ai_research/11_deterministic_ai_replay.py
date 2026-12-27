@@ -38,7 +38,10 @@ import random
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.ai_replay import JournalEntry, PromptCache, prompt_digest, verify_journal
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 DEFAULT_DECISIONS = 10
 DEFAULT_SEED = 0
@@ -161,14 +164,35 @@ def main(argv: list[str] | None = None) -> int:
         "--journal-path", type=Path, default=None, help="write the NDJSON journal here"
     )
     parser.add_argument("--out", type=Path, default=None, help="also write the result JSON here")
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(decisions=args.decisions, seed=args.seed, journal_path=args.journal_path)
     text = json.dumps(result, indent=2, default=str)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text + "\n")
-    print(text)
+    if opts.fmt is OutputFormat.JSON:
+        print(text)
+    else:
+        cols = [
+            Column("seq", "Seq", align="right", style="cyan"),
+            Column("prompt", "Prompt", style="white", max_width=40),
+            Column("response", "Response", style="green", max_width=32),
+            Column("digest", "Digest", style="dim", max_width=16),
+        ]
+        rep = result["replay"]
+        render(
+            result["journal"],
+            cols,
+            opts.fmt,
+            title=(
+                f"Deterministic AI Replay (replayed={rep['replayed']}/{rep['cached']}, "
+                f"verified={rep['all_verified']})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

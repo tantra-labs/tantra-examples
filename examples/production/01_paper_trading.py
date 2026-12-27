@@ -35,11 +35,13 @@ from pathlib import Path
 from typing import Any
 
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.metrics import fills_equity_curve
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import bar as synth_bar
 from tantra_examples.synthetic import weekdays as weekdays_func
 
@@ -159,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-position-pct", type=float, default=0.1)
     parser.add_argument("--max-daily-loss", type=float, default=50_000.0)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         strategy=args.strategy,
@@ -172,7 +176,27 @@ def main(argv: list[str] | None = None) -> int:
         max_daily_loss=args.max_daily_loss,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        rows = [
+            {"metric": "Fills / Intents", "value": f"{s['total_fills']} / {s['total_intents']}"},
+            {"metric": "Final Equity", "value": format_inr(s["final_equity"])},
+            {"metric": "Total Return", "value": format_inr(s["total_return"])},
+            {"metric": "Return %", "value": f"{float(s['return_pct']):+.2f}%"},
+            {"metric": "Max Drawdown %", "value": f"{float(s['max_drawdown_pct']):.2f}%"},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"Paper Trading ({args.symbol} | {args.strategy})",
+            width=opts.width,
+        )
     return 0
 
 

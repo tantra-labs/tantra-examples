@@ -50,13 +50,19 @@ from tantra.algo_analytics.walk_forward import (
     walk_forward,
 )
 from tantra.base import Strategy
+from tantra.display import Column, pnl_style_fn, render
 from tantra.indicators import Sma
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.metrics import curve_metrics
-from tantra_examples.output import print_data_source_banner
+from tantra_examples.output import (
+    OutputFormat,
+    add_output_args,
+    print_data_source_banner,
+    resolve_output,
+)
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -360,7 +366,10 @@ def main(argv: list[str] | None = None) -> int:
         "--synthetic", action="store_true", help="Use synthetic bars instead of lakehouse"
     )
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         symbol=args.symbol,
@@ -377,7 +386,57 @@ def main(argv: list[str] | None = None) -> int:
         use_synthetic=args.synthetic,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+    if args.out:
+        import json
+
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    if opts.fmt is OutputFormat.PLAIN:
+        print(f"passed={result['validation']['passed']} folds={len(result['folds'])}")
+        return 0
+
+    rows = [
+        {
+            "fold": f["fold_index"],
+            "is_window": f"{f['train_start']}..{f['train_end']}",
+            "oos_window": f"{f['test_start']}..{f['test_end']}",
+            "is_sharpe": f["in_sample_sharpe"],
+            "oos_sharpe": f["out_of_sample_sharpe"],
+            "oos_return_pct": f["out_of_sample_return_pct"],
+        }
+        for f in result["folds"]
+    ]
+    wfe = result["wfe"]["walk_forward_efficiency"]
+    wfe_str = f"{wfe:.2f}" if not math.isnan(wfe) else "N/A"
+    render(
+        rows,
+        [
+            Column("fold", "Fold", align="right", style="bold cyan"),
+            Column("is_window", "Train Window", style="dim"),
+            Column("oos_window", "Test Window"),
+            Column("is_sharpe", "IS Sharpe", align="right", fmt=lambda v: f"{v:.2f}"),
+            Column(
+                "oos_sharpe", "OOS Sharpe", align="right", fmt=lambda v: f"{v:.2f}", style="magenta"
+            ),
+            Column(
+                "oos_return_pct",
+                "OOS Ret %",
+                align="right",
+                fmt=lambda v: f"{v:+.2f}%",
+                style_fn=pnl_style_fn,
+            ),
+        ],
+        fmt=opts.fmt,
+        title=(
+            f"Walk-Forward ({args.symbol}, {args.window}, "
+            f"WFE={wfe_str}, passed={result['validation']['passed']})"
+        ),
+        width=opts.width,
+    )
     return 0
 
 

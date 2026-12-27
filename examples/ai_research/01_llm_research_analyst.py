@@ -45,9 +45,11 @@ from typing import Any
 from tantra.ai.ask import AskResult, build_system_prompt, translate_query
 from tantra.ai.knowledge import KnowledgePack, build_knowledge_pack
 from tantra.ai.llm.provider import LlmPort, ScriptedFakeLlm
+from tantra.display import Column, render
 from tantra.screener import MetricCatalog, load_catalog
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["DEFAULT_FILTER", "DEFAULT_QUERY", "EmptyFilterError", "main", "run"]
 
@@ -130,16 +132,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fake-response", default=None, help="override the scripted LLM response (for testing)"
     )
+    parser.add_argument("--max-repairs", type=int, default=2, help="max repair iterations")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
-        result = run(args.query, fake_response=args.fake_response)
+        result = run(args.query, fake_response=args.fake_response, max_repairs=args.max_repairs)
     except EmptyFilterError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        res = result["result"]
+        know = result["knowledge"]
+        rows = [
+            {"field": "Query", "value": result["query"]},
+            {"field": "Validated Filter", "value": res["filter_text"]},
+            {"field": "Repairs", "value": str(res["repair_count"])},
+            {"field": "Knowledge Metrics", "value": str(know["metrics"])},
+            {"field": "Content Hash", "value": know["content_hash"][:16]},
+        ]
+        render(
+            rows,
+            [
+                Column("field", "Field", style="bold cyan"),
+                Column("value", "Value", style="green"),
+            ],
+            opts.fmt,
+            title="LLM Research Analyst (NL -> Filter)",
+            width=opts.width,
+        )
     return 0
 
 

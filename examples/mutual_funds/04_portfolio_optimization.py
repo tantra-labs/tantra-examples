@@ -38,8 +38,11 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import SYMBOL, Column, render
+
 from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -163,7 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-weight", type=float, default=0.05)
     parser.add_argument("--risk-aversion", type=float, default=1.0)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         schemes=args.schemes,
@@ -174,7 +179,45 @@ def main(argv: list[str] | None = None) -> int:
         risk_aversion=args.risk_aversion,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            {
+                "scheme": s,
+                "weight_pct": w * 100.0,
+                "expected_return_pct": result["expected_annual_returns"][s] * 100.0,
+            }
+            for s, w in result["optimal_weights"].items()
+        ]
+        cols = [
+            Column("scheme", "Scheme", style=SYMBOL),
+            Column(
+                "weight_pct",
+                "Weight %",
+                align="right",
+                style="bold green",
+                fmt=lambda v: f"{v:.2f}%",
+            ),
+            Column(
+                "expected_return_pct",
+                "Exp Return %",
+                align="right",
+                style="cyan",
+                fmt=lambda v: f"{v:+.2f}%",
+            ),
+        ]
+        p = result["portfolio"]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"Portfolio Optimization (Ret={p['expected_return_annual'] * 100:.2f}%, "
+                f"Vol={p['volatility_annual'] * 100:.2f}%, Sharpe={p['sharpe']:.2f})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

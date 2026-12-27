@@ -46,6 +46,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+from tantra.display import Column, render
+
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 if TYPE_CHECKING:
     from tantra.client import BacktestResult, Client
@@ -141,7 +144,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run both and assert parity (default if neither --inproc nor --http)",
     )
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     if Client is None:
         print(_MISSING_CLIENT_MSG, file=sys.stderr)
@@ -161,27 +166,36 @@ def main(argv: list[str] | None = None) -> int:
         except (httpx.HTTPError, OSError):
             http_available = False
 
+    rows: list[dict[str, str]] = []
     if args.inproc or (not args.http and not http_available):
-        print("Running in-process...")
         try:
             inproc_result = run_inproc(data_dir)
         except NotImplementedError:
             print("inproc not available; use --url against `tantra serve`", file=sys.stderr)
             return 1
+        rows.append(
+            {
+                "mode": "inproc",
+                "run_id": str(inproc_result.run_id),
+                "status": str(inproc_result.status),
+            }
+        )
         print(f"Inproc result: run_id={inproc_result.run_id}, status={inproc_result.status}")
-        print(f"  manifest: {dict(inproc_result.manifest)}")
 
     if args.http or args.both or (not args.inproc and http_available):
         if not http_available:
             print("HTTP server not available at --url", file=sys.stderr)
             return 1
-        print("Running via HTTP...")
         http_result = run_http(args.url)
-        print(f"HTTP result: run_id={http_result.run_id}, status={http_result.status}")
-        print(f"  manifest: {dict(http_result.manifest)}")
+        rows.append(
+            {
+                "mode": "http",
+                "run_id": str(http_result.run_id),
+                "status": str(http_result.status),
+            }
+        )
 
     if args.both or (not args.inproc and not args.http and http_available):
-        print("Asserting parity...")
         try:
             client_inproc = Client.inproc(
                 data_dir, journals_dir=data_dir.parent / "journals_inproc"
@@ -194,11 +208,27 @@ def main(argv: list[str] | None = None) -> int:
             inproc_result = run_inproc(data_dir)
             http_result = run_http(args.url)
             assert_parity(inproc_result, http_result, client_inproc, client_http)
-            print("Parity confirmed: inproc and HTTP produce identical journals")
+            rows.append(
+                {"mode": "parity", "run_id": str(inproc_result.run_id), "status": "matched"}
+            )
         finally:
             client_inproc.close()
             client_http.close()
 
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(f"{r['mode']}:{r['status']}" for r in rows))
+        return 0
+    render(
+        rows,
+        [
+            Column("mode", "Mode", style="bold cyan"),
+            Column("run_id", "Run ID", style="magenta"),
+            Column("status", "Status", style="bold green"),
+        ],
+        fmt=opts.fmt,
+        title="Backtest Client Execution",
+        width=opts.width,
+    )
     return 0
 
 

@@ -174,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             "pipes/exchange)"
         ),
     )
+    parser.add_argument("--width", type=int, default=None, help="Fixed output width")
     args = parser.parse_args(argv)
 
     result = run(
@@ -241,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             rows,
             cols,
             title=f"Option Chain: {chain_info.get('underlying')} ({chain_info.get('expiry')})",
+            width=args.width,
         )
     else:
         emit_json(result, args.out)

@@ -34,9 +34,11 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_greeks
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -56,7 +58,7 @@ def run(
     kind_enum = OptionKind.CALL if kind.upper() == "CALL" else OptionKind.PUT
     spot_d = _d(spot)
     strike_d = _d(strike)
-    tau_d = Decimal(days_to_expiry) / Decimal(365)
+    tau_d = (Decimal(days_to_expiry) / Decimal(365)).quantize(Decimal("1e-12"))
     iv_d = _d(iv)
     r_d = _d(r)
 
@@ -107,7 +109,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rate", type=Decimal, default=Decimal("0.07"))
     parser.add_argument("--kind", type=str, choices=["CALL", "PUT"], default="CALL")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         spot=args.spot,
@@ -118,7 +122,35 @@ def main(argv: list[str] | None = None) -> int:
         kind=args.kind,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column(
+                "strike",
+                "Strike",
+                align="right",
+                style="bold yellow",
+                fmt=lambda v: f"{float(v):,.0f}",
+            ),
+            Column("delta", "Delta", align="right", style="cyan", fmt=lambda v: f"{float(v):+.4f}"),
+            Column(
+                "gamma", "Gamma", align="right", style="magenta", fmt=lambda v: f"{float(v):.6f}"
+            ),
+            Column("theta", "Theta", align="right", style="red", fmt=lambda v: f"{float(v):+.4f}"),
+            Column("vega", "Vega", align="right", style="green", fmt=lambda v: f"{float(v):.4f}"),
+            Column("rho", "Rho", align="right", style="dim", fmt=lambda v: f"{float(v):+.4f}"),
+        ]
+        render(
+            result["surface"],
+            cols,
+            opts.fmt,
+            title=(
+                f"Black-Scholes Greeks ({args.kind} | "
+                f"Spot={args.spot}, DTE={args.days_to_expiry})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

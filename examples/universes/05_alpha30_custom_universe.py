@@ -29,9 +29,14 @@ Pitfalls::
 
 from __future__ import annotations
 
-from tantra.display import SYMBOL, Column, render_kv, render_table
+import argparse
+import sys
+
+from tantra.display import SYMBOL, Column, render, render_kv
 from tantra.instrument import InstrumentId
 from tantra.markets.india.universes import UNIVERSES, resolve_universe
+
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 # ---------------------------------------------------------------------------
 # Define your custom basket
@@ -53,44 +58,61 @@ CUSTOM_SYMBOLS: tuple[str, ...] = (
 )
 
 
-def register_custom_universe(exchange: str = EXCHANGE) -> list[InstrumentId]:
-    """Register CUSTOM_SYMBOLS under CUSTOM_UNIVERSE_NAME and return the list."""
-    norm = CUSTOM_UNIVERSE_NAME.lower().replace("-", "_").replace(" ", "_")
+def register_custom_universe(
+    exchange: str = EXCHANGE,
+    universe_name: str = CUSTOM_UNIVERSE_NAME,
+    symbols: tuple[str, ...] = CUSTOM_SYMBOLS,
+) -> list[InstrumentId]:
+    """Register ``symbols`` under ``universe_name`` and return the list."""
+    norm = universe_name.lower().replace("-", "_").replace(" ", "_")
     if norm not in UNIVERSES:
-        UNIVERSES[norm] = CUSTOM_SYMBOLS
-        print(f"[register] '{norm}' → {len(CUSTOM_SYMBOLS)} symbols")
-    return [InstrumentId(sym, exchange) for sym in CUSTOM_SYMBOLS]
+        UNIVERSES[norm] = symbols
+    return [InstrumentId(sym, exchange) for sym in symbols]
 
 
-def main() -> None:
-    register_custom_universe()
-
-    # Verify round-trip through the engine API
-    resolved = resolve_universe(CUSTOM_UNIVERSE_NAME, exchange=EXCHANGE)
-
-    render_kv(
-        [
-            ("Custom universe", CUSTOM_UNIVERSE_NAME),
-            ("Exchange", EXCHANGE),
-            ("Members", len(resolved)),
-        ]
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Register and resolve a custom universe basket.")
+    parser.add_argument("--universe", default=CUSTOM_UNIVERSE_NAME, help="Custom universe name")
+    parser.add_argument("--exchange", default=EXCHANGE, help="Exchange code")
+    parser.add_argument(
+        "--symbols",
+        default=",".join(CUSTOM_SYMBOLS),
+        help="Comma-separated symbol list to register",
     )
-    render_table(
-        [
-            {"symbol": iid.symbol, "exchange": iid.exchange}
-            for iid in sorted(resolved, key=lambda x: x.symbol)
-        ],
+    add_output_args(parser)
+    args = parser.parse_args([] if argv is None else argv)
+    opts = resolve_output(args)
+
+    syms = tuple(s.strip().upper() for s in args.symbols.split(",") if s.strip()) or CUSTOM_SYMBOLS
+    register_custom_universe(exchange=args.exchange, universe_name=args.universe, symbols=syms)
+    resolved = resolve_universe(args.universe, exchange=args.exchange)
+    rows = [
+        {"symbol": iid.symbol, "exchange": iid.exchange}
+        for iid in sorted(resolved, key=lambda x: x.symbol)
+    ]
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(r["symbol"] for r in rows))
+        return 0
+    if opts.fmt is OutputFormat.TABLE:
+        render_kv(
+            [
+                ("Custom universe", args.universe),
+                ("Exchange", args.exchange),
+                ("Members", len(resolved)),
+            ]
+        )
+    render(
+        rows,
         [
             Column("symbol", "Symbol", style=SYMBOL),
             Column("exchange", "Exchange", style="magenta"),
         ],
-        title=f"{CUSTOM_UNIVERSE_NAME.upper()} ({len(resolved)} symbols)",
+        fmt=opts.fmt,
+        title=f"{args.universe.upper()} ({len(resolved)} symbols, {args.exchange})",
+        width=opts.width,
     )
-    print(
-        "\nPass universe_name=CUSTOM_UNIVERSE_NAME to UniverseEqualWeightRebalance "
-        "(see 04_alpha30_generic_rebalancer.py) to trade this basket."
-    )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))

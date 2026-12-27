@@ -12,8 +12,14 @@ Pitfalls::
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
+
+from tantra.display import Column, render
+
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, format_inr, resolve_output
 
 LOT_SIZE = Decimal("75")  # NIFTY weekly lot
 STRIKE_STEP = Decimal("50")  # NIFTY strike step
@@ -33,23 +39,28 @@ class OptionLeg:
         return self.premium * LOT_SIZE * Decimal(self.lots)
 
 
-def main() -> dict[str, object]:
+def main(
+    spot: Decimal = SPOT,
+    premium: Decimal = PREMIUM,
+    lot_size: Decimal = LOT_SIZE,
+    strike_step: Decimal = STRIKE_STEP,
+) -> dict[str, object]:
     # Two ATM strikes around the spot, one lot each.
-    atm_strike = (SPOT // STRIKE_STEP) * STRIKE_STEP
-    call = OptionLeg("CE", atm_strike, PREMIUM, 1)
-    put = OptionLeg("PE", atm_strike, PREMIUM, 1)
+    atm_strike = (spot // strike_step) * strike_step
+    call = OptionLeg("CE", atm_strike, premium, 1)
+    put = OptionLeg("PE", atm_strike, premium, 1)
 
-    premium_outlay = call.contract_value + put.contract_value
+    premium_outlay = (call.premium + put.premium) * lot_size
     # Straddle break-even = spot +/- total premium per share.
-    total_premium_per_share = PREMIUM + PREMIUM
-    upper_break_even = SPOT + total_premium_per_share
-    lower_break_even = SPOT - total_premium_per_share
+    total_premium_per_share = premium + premium
+    upper_break_even = spot + total_premium_per_share
+    lower_break_even = spot - total_premium_per_share
 
     return {
-        "spot": str(SPOT),
+        "spot": str(spot),
         "atm_strike": str(atm_strike),
-        "lot_size": str(LOT_SIZE),
-        "strike_step": str(STRIKE_STEP),
+        "lot_size": str(lot_size),
+        "strike_step": str(strike_step),
         "premium_outlay": str(premium_outlay),
         "upper_break_even": str(upper_break_even),
         "lower_break_even": str(lower_break_even),
@@ -57,5 +68,35 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument("--spot", type=Decimal, default=SPOT, help="Underlying spot price")
+    parser.add_argument("--premium", type=Decimal, default=PREMIUM, help="ATM option premium")
+    parser.add_argument("--lot-size", type=Decimal, default=LOT_SIZE, help="NFO lot size")
+    parser.add_argument("--strike-step", type=Decimal, default=STRIKE_STEP, help="Strike step")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(
+        spot=args.spot,
+        premium=args.premium,
+        lot_size=args.lot_size,
+        strike_step=args.strike_step,
+    )
+    money_keys = {"spot", "atm_strike", "premium_outlay", "upper_break_even", "lower_break_even"}
+    rows = [
+        {"field": k, "value": format_inr(v) if k in money_keys else str(v)} for k, v in res.items()
+    ]
+    render(
+        rows,
+        [Column("field", "Field", style="bold cyan"), Column("value", "Value", style="green")],
+        opts.fmt,
+        title="NFO Options Microstructure",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

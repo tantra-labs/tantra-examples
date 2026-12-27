@@ -45,12 +45,14 @@ import datetime as dt
 import math
 import random
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.ai.decision import guard_llm_decision
 from tantra.algo_analytics import deflated_sharpe
 from tantra.bar import Bar
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Adx, Sma
 from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent
@@ -58,6 +60,7 @@ from tantra.order import OrderIntent
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -168,9 +171,9 @@ class SmaCrossover(Strategy):
             return
         position = self.position(bar.instrument_id)
         if fast_val > slow_val and position <= 0:
-            self.buy(bar.instrument_id, self.quantity)
+            self.buy(bar.instrument_id, Decimal(str(self.quantity)))
         elif fast_val < slow_val and position > 0:
-            self.sell(bar.instrument_id, position)
+            self.sell(bar.instrument_id, Decimal(str(position)))
 
 
 class SmaCrossoverWithAdx(Strategy):
@@ -211,11 +214,11 @@ class SmaCrossoverWithAdx(Strategy):
             and trending
             and adx_val.plus_di > adx_val.minus_di
         ):
-            self.buy(bar.instrument_id, self.quantity)
+            self.buy(bar.instrument_id, Decimal(str(self.quantity)))
         elif (
             fast_val < slow_val and position > 0 and trending and adx_val.minus_di > adx_val.plus_di
         ) or (not trending and position > 0):
-            self.sell(bar.instrument_id, position)
+            self.sell(bar.instrument_id, Decimal(str(position)))
 
 
 def _evaluate(
@@ -271,7 +274,7 @@ def run(
     # --- Guard the AI's proposed change (typed LlmDecision guard rules) -----
     # The AI proposes adding a filter (no quantity change), represented as an
     # APPROVE decision on a placeholder buy intent of current size.
-    intent = OrderIntent.market_buy(InstrumentId(symbol, "NSE"), 100.0)
+    intent = OrderIntent.market_buy(InstrumentId(symbol, "NSE"), Decimal("100"))
     guard_raw = {
         "decision": "approve",
         "decided_quantity": 100.0,
@@ -366,7 +369,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--capital", type=float, default=DEFAULT_CAPITAL)
     parser.add_argument("--symbol", type=str, default=DEFAULT_SYMBOL)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         bars=args.bars,
@@ -375,7 +380,41 @@ def main(argv: list[str] | None = None) -> int:
         symbol=args.symbol,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        base_oos = result["base"]["out_of_sample"]
+        enh_oos = result["enhanced_adx_filter"]["out_of_sample"]
+        rows = [
+            {
+                "variant": "Base (OOS)",
+                "sharpe": base_oos["sharpe"],
+                "max_dd": base_oos["max_drawdown_pct"],
+                "equity": base_oos["final_equity"],
+                "fills": base_oos["n_fills"],
+            },
+            {
+                "variant": "ADX-Filtered (OOS)",
+                "sharpe": enh_oos["sharpe"],
+                "max_dd": enh_oos["max_drawdown_pct"],
+                "equity": enh_oos["final_equity"],
+                "fills": enh_oos["n_fills"],
+            },
+        ]
+        cols = [
+            Column("variant", "Variant", style="bold cyan"),
+            Column("sharpe", "Sharpe", align="right", style="yellow", fmt=lambda v: f"{v:.3f}"),
+            Column("max_dd", "Max DD %", align="right", style="red", fmt=lambda v: f"{v:.2f}%"),
+            Column("equity", "Final Equity", align="right", style="green", fmt=format_inr),
+            Column("fills", "Fills", align="right", style="magenta"),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=f"AI Drawdown Refinement ({args.symbol} | DSR={result['refinement']['dsr']:.3f})",
+            width=opts.width,
+        )
     return 0
 
 

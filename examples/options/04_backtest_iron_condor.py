@@ -36,9 +36,11 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_price
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -67,7 +69,7 @@ def run(
     pl_d = _d(put_long_strike)
     cs_d = _d(call_short_strike)
     cl_d = _d(call_long_strike)
-    tau_d = Decimal(days_to_expiry) / Decimal(365)
+    tau_d = (Decimal(days_to_expiry) / Decimal(365)).quantize(Decimal("1e-12"))
     iv_d = _d(iv)
     r_d = Decimal("0.07")
 
@@ -167,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iv", type=Decimal, default=Decimal("0.15"))
     parser.add_argument("--lot-size", type=int, default=50)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         underlying=args.underlying,
@@ -182,7 +186,25 @@ def main(argv: list[str] | None = None) -> int:
         lot_size=args.lot_size,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column(
+                "spot_at_expiry", "Expiry Spot", align="right", style="bold yellow", fmt=format_inr
+            ),
+            Column("put_leg_pnl", "Put Spread", align="right", style="cyan", fmt=format_inr),
+            Column("call_leg_pnl", "Call Spread", align="right", style="magenta", fmt=format_inr),
+            Column("total_pnl", "Total P&L", align="right", style="bold green", fmt=format_inr),
+        ]
+        ic = result["iron_condor"]
+        render(
+            result["pnl_zones"],
+            cols,
+            opts.fmt,
+            title=f"Iron Condor ({args.underlying} | Profit Zone={ic['profit_zone']})",
+            width=opts.width,
+        )
     return 0
 
 

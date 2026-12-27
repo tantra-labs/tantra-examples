@@ -115,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             "json for pipes/exchange)"
         ),
     )
+    parser.add_argument("--width", type=int, default=None, help="Fixed output width")
     args = parser.parse_args(argv)
 
     result = run(args.adapter, args.query, _parse_config(args.config))
@@ -144,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             result["instruments"],
             cols,
             title=f"Instruments ({result['count']} loaded)",
+            width=args.width,
         )
     else:
         emit_json(result, args.out)

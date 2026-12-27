@@ -41,9 +41,11 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.sizing import freeze_limit_qty, slice_order, verify_slices
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -127,7 +129,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exchange", type=str, default="NSE")
     parser.add_argument("--freeze-limit", type=int, default=None)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         total_quantity=args.total_qty,
@@ -136,7 +140,22 @@ def main(argv: list[str] | None = None) -> int:
         freeze_limit=args.freeze_limit,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("slice_index", "Slice", align="right", style="cyan"),
+            Column(
+                "quantity", "Quantity", align="right", style="bold green", fmt=lambda v: f"{v:,}"
+            ),
+        ]
+        render(
+            result["slices"],
+            cols,
+            opts.fmt,
+            title=result["note"],
+            width=opts.width,
+        )
     return 0
 
 

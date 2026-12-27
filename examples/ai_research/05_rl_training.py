@@ -30,6 +30,11 @@ from __future__ import annotations
 
 import sys
 
+from tantra.display import Column, render
+
+from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
+
 __all__ = ["DESIGN_NOTES", "main"]
 
 DESIGN_NOTES = (
@@ -43,14 +48,36 @@ DESIGN_NOTES = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    print(__doc__)
-    print()
-    print(DESIGN_NOTES)
-    print()
-    print(
-        "Dependency requirement: torch and gymnasium are optional extras and are NOT imported "
-        "by this script or its tests."
-    )
+    parser = make_parser(__doc__)
+    add_out_arg(parser)
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    payload = {
+        "status": "design_only",
+        "surface": "tantra.ai.rl.*",
+        "optional_extras": ["torch", "gymnasium"],
+        "notes": DESIGN_NOTES,
+    }
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(payload, args.out)
+    else:
+        rows = [
+            {"item": "Surface", "detail": "tantra.ai.rl.* (documented design, not shipped)"},
+            {"item": "Optional Extras", "detail": "torch, gymnasium (never imported here)"},
+            {"item": "Notes", "detail": DESIGN_NOTES},
+        ]
+        render(
+            rows,
+            [
+                Column("item", "Item", style="bold cyan"),
+                Column("detail", "Detail", style="white", max_width=72),
+            ],
+            opts.fmt,
+            title="RL Training (Design Notes)",
+            width=opts.width,
+        )
     return 0
 
 

@@ -48,6 +48,7 @@ from tantra.adapters.registry import (
 )
 from tantra.adapters.testing import FakeAdapter
 from tantra.base import Strategy
+from tantra.display import SYMBOL, Column, render
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
 from tantra.order import OrderSide
@@ -55,6 +56,7 @@ from tantra.order import OrderSide
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.metrics import fills_equity_curve
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import bar as synth_bar
 from tantra_examples.synthetic import weekdays as weekdays_func
 
@@ -278,7 +280,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--symbol", type=str, default="RELIANCE", help="Symbol to trade")
     parser.add_argument("--seed", type=int, default=42, help="RNG seed")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     report = run(
         brokers=args.brokers,
@@ -290,22 +294,40 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
 
-    if args.out:
+    if opts.fmt is OutputFormat.JSON or args.out:
         emit_json(report, args.out)
     else:
-        print(f"Strategy: {report['strategy']}")
-        print(f"Brokers: {', '.join(report['config']['brokers'])}")
-        print(f"Available: {report['available_brokers']}")
-        print(f"Unavailable: {report['unavailable_brokers']}")
-        print(f"parity_passed: {report['parity_passed']}")
-        for r in report["results"]:
-            if r["available"]:
-                print(
-                    f"  {r['broker']}: fills={r['n_fills']} equity={r['final_equity']:.2f} "
-                    f"ret={r['total_return']:+.2f} max_dd={r['max_drawdown_pct']:.2f}%"
-                )
-            else:
-                print(f"  {r['broker']}: unavailable ({r['reason']})")
+        rows = [
+            {
+                "broker": r["broker"],
+                "available": "yes" if r["available"] else "no",
+                "fills": r.get("n_fills", 0),
+                "final_equity": r.get("final_equity", 0.0),
+                "total_return": r.get("total_return", 0.0),
+                "max_dd": r.get("max_drawdown_pct", 0.0),
+                "note": r.get("reason", "ok") or "ok",
+            }
+            for r in report["results"]
+        ]
+        cols = [
+            Column("broker", "Broker", style=SYMBOL),
+            Column("available", "Avail", style="yellow"),
+            Column("fills", "Fills", align="right", style="cyan"),
+            Column("final_equity", "Final Equity", align="right", style="green", fmt=format_inr),
+            Column("total_return", "Return", align="right", style="bold green", fmt=format_inr),
+            Column("max_dd", "Max DD %", align="right", style="red", fmt=lambda v: f"{v:.2f}%"),
+            Column("note", "Note", style="dim", max_width=36),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"Multi-Broker Dispatch ({report['strategy']} | "
+                f"Parity={report['parity_passed']})"
+            ),
+            width=opts.width,
+        )
 
     return 0
 

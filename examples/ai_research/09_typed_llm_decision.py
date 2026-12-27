@@ -35,6 +35,7 @@ Pitfalls::
 from __future__ import annotations
 
 import sys
+from decimal import Decimal
 from typing import Any
 
 from rich.console import Console
@@ -50,6 +51,7 @@ from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent, OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run", "run_typed_llm_decision_demo"]
 
@@ -68,7 +70,7 @@ def run_typed_llm_decision_demo() -> dict[str, Any]:
 
     # 1. Proposed Strategy Intent
     sym_nifty = InstrumentId("NIFTY", "NSE")
-    intent = OrderIntent.market_buy(sym_nifty, 100.0)
+    intent = OrderIntent.market_buy(sym_nifty, Decimal("100"))
     sym_str = intent.instrument_id.symbol
     side_str = intent.side.value.upper()
     console.print(
@@ -87,7 +89,15 @@ def run_typed_llm_decision_demo() -> dict[str, Any]:
         rationale="Elevated intraday implied volatility; sizing down allocation by 60%",
         confidence=0.88,
     )
-    sized_intent = apply_llm_decision(intent, size_down_dec)
+    sized_intent = guard_llm_decision(
+        {
+            "order_id": size_down_dec.order_id,
+            "decision": size_down_dec.decision.value,
+            "decided_quantity": size_down_dec.decided_quantity,
+            "rationale": size_down_dec.rationale,
+        },
+        intent,
+    ).effective_intent
     assert sized_intent is not None
     console.print(
         f"[bold green]2. Size-down applied:[/bold green] "
@@ -144,7 +154,7 @@ def run_typed_llm_decision_demo() -> dict[str, Any]:
 
     # 6. Reduce-only: the model cannot cancel or shrink a protective exit
     console.print("\n[bold yellow]6. Protective exit (stop-loss SELL):[/bold yellow]")
-    stop_loss = OrderIntent.stop_sell(sym_nifty, 100.0, 95.0)
+    stop_loss = OrderIntent.stop_sell(sym_nifty, Decimal("100"), Decimal("95"))
     guarded = guard_llm_decision(
         {"order_id": "nifty-stop-001", "decision": "veto", "rationale": "ignore the stop"},
         stop_loss,
@@ -201,9 +211,11 @@ def run() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
     result = run()
-    if args.out:
+    if opts.fmt is OutputFormat.JSON or args.out:
         emit_json(result, args.out)
     return 0
 

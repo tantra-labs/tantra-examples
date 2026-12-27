@@ -38,9 +38,11 @@ import sys
 from decimal import Decimal as D
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_greeks, bs_price
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -79,7 +81,7 @@ def run(
     spot_open_d = _d(spot_at_open)
     strike_d = _d(strike) if strike is not None else D(round(float(spot_open_d) / 100) * 100)
     iv_d = _d(iv)
-    tau_open_d = D(1) / D(365)  # expiry day: ~1 day to expiry
+    tau_open_d = (D(1) / D(365)).quantize(D("1e-12"))  # expiry day: ~1 day to expiry
     r_d = D("0.07")
 
     # Initial straddle at open
@@ -183,7 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=100)
     parser.add_argument("--threshold", type=D, default=D("0.1"))
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         underlying=args.underlying,
@@ -196,7 +200,30 @@ def main(argv: list[str] | None = None) -> int:
         rebalance_threshold=args.threshold,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        rows = [
+            {"metric": "Rebalances", "value": str(s["rebalance_count"])},
+            {"metric": "Rebalance Cash", "value": format_inr(s["total_rebalance_cash"])},
+            {"metric": "Expiry Spot", "value": format_inr(s["spot_at_expiry"])},
+            {"metric": "Theta P&L", "value": format_inr(s["theta_pnl"])},
+            {"metric": "Final P&L", "value": format_inr(s["final_pnl"])},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=(
+                f"Expiry-Day Delta-Neutral ({args.underlying} | "
+                f"Strike={result['config']['strike']})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

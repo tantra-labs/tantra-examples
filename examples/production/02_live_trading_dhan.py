@@ -35,10 +35,12 @@ import sys
 from typing import Any, ClassVar
 
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -162,7 +164,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Actually connect to Dhan (requires real credentials)",
     )
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         client_id=args.client_id,
@@ -177,7 +181,28 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=not args.no_dry_run,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cfg = result["config"]
+        rows = [
+            {"field": "Status", "value": result["status"]},
+            {"field": "Client ID", "value": cfg["client_id"]},
+            {"field": "Strategy", "value": cfg["strategy"]},
+            {"field": "Symbol", "value": cfg["symbol"]},
+            {"field": "SMA", "value": f"{cfg['fast']}/{cfg['slow']}"},
+            {"field": "Capital", "value": format_inr(cfg["capital"])},
+        ]
+        render(
+            rows,
+            [
+                Column("field", "Field", style="bold cyan"),
+                Column("value", "Value", style="yellow"),
+            ],
+            opts.fmt,
+            title="Live Trading Dhan (Template)",
+            width=opts.width,
+        )
     return 0
 
 

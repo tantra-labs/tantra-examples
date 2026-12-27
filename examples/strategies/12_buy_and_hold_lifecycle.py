@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from decimal import Decimal
 from typing import Any, ClassVar, override
 
 from tantra.bar import Bar
@@ -57,7 +58,7 @@ class BuyAndHold(Strategy):
     def on_bar(self, bar: Bar, ctx: Any = None) -> None:
         if not self.bought:
             print(f"Buying on bar: {bar.ts}")
-            self.buy(bar.instrument_id, self.quantity)
+            self.buy(bar.instrument_id, Decimal(str(self.quantity)))
             self.bought = True
 
     @override

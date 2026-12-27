@@ -41,16 +41,19 @@ import datetime as dt
 import hashlib
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from tantra.bar import Bar
 from tantra.base import Strategy
+from tantra.display import Column, render
 
 from tantra_examples.backtest import BacktestRun, canonical_hash, run_portfolio_backtest
 from tantra_examples.base import ts_to_date
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 from tantra_examples.synthetic import bar, weekdays
 
 SCHEMA = "tantra-examples/tearsheet/v1"
@@ -89,12 +92,12 @@ class BuyFirstSellLast(Strategy):
         if day < self.test_start or self.exited or self.busy(bar.instrument_id):
             return
         if not self.entered:
-            self.buy(bar.instrument_id, QUANTITY)
+            self.buy(bar.instrument_id, Decimal(str(QUANTITY)))
             self.entered = True
         elif day >= self.sell_day:
             quantity = self.position(bar.instrument_id)
             if quantity > 0:
-                self.sell(bar.instrument_id, quantity)
+                self.sell(bar.instrument_id, Decimal(str(quantity)))
                 self.exited = True
 
 
@@ -194,15 +197,38 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="tearsheet directory (default: <repo>/output/04_export_tearsheet)",
     )
+    parser.add_argument("--symbol", default=SYMBOL, help="Symbol label (default: DEMO)")
+    parser.add_argument(
+        "--capital-minor",
+        type=int,
+        default=CAPITAL_MINOR,
+        help="Initial capital in paise (default: 1000000)",
+    )
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(args.out_dir)
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("name", "Artifact", style="bold cyan"),
+            Column("bytes", "Bytes", align="right", style="green", fmt=lambda v: f"{v:,}"),
+            Column("sha256", "SHA-256", style="dim", max_width=24),
+        ]
+        render(
+            result["files"],
+            cols,
+            opts.fmt,
+            title=f"Tearsheet Export ({args.symbol} | hash={result['hash'][:12]}...)",
+            width=opts.width,
+        )
     return 0
 
 

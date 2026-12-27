@@ -38,8 +38,11 @@ from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -148,7 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", type=lambda s: dt.date.fromisoformat(s), default=None)
     parser.add_argument("--sip-day", type=int, default=7, help="Calendar day for SIP (1-28)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         scheme=args.scheme,
@@ -158,7 +163,30 @@ def main(argv: list[str] | None = None) -> int:
         sip_day=args.sip_day,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        rows = [
+            {"metric": "Scheme", "value": result["config"]["scheme"]},
+            {"metric": "SIP Count", "value": str(s["sip_count"])},
+            {"metric": "Total Invested", "value": format_inr(s["total_invested"])},
+            {"metric": "Total Units", "value": f"{float(s['total_units']):,.4f}"},
+            {"metric": "Final NAV", "value": f"{float(s['final_nav']):,.4f}"},
+            {"metric": "Current Value", "value": format_inr(s["current_value"])},
+            {"metric": "Gain", "value": format_inr(s["gain"])},
+            {"metric": "Return %", "value": f"{float(s['return_pct']):+.2f}%"},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"AMFI SIP Backtest ({result['config']['start']} to {result['config']['end']})",
+            width=opts.width,
+        )
     return 0
 
 

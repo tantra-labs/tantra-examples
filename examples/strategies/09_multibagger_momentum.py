@@ -46,7 +46,10 @@ import json
 import sys
 from typing import Any
 
+from tantra.display import SYMBOL, Column, pnl_style_fn, render
+
 from tantra_examples.cli import make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.pipeline import (
     FixedSipSizer,
     FundamentalQualityFilter,
@@ -84,12 +87,19 @@ def run(
     sip_amount: float = 10000.0,
     output_format: str = "table",
     initial_capital: float | None = None,
+    end_date: str | None = None,
+    output_width: int | None = None,
 ) -> Any:
     pipeline = build_pipeline(
-        asof=asof, top=top, sip_amount=sip_amount, initial_capital=initial_capital
+        asof=asof,
+        top=top,
+        sip_amount=sip_amount,
+        end_date=end_date,
+        initial_capital=initial_capital,
     )
     results = pipeline.run()
-    if output_format == "json":
+    fmt = OutputFormat.parse(output_format)
+    if fmt is OutputFormat.JSON:
         print(
             json.dumps(
                 {
@@ -105,12 +115,44 @@ def run(
                 default=str,
             )
         )
+    elif fmt is OutputFormat.PLAIN:
+        print(" ".join(results.get("symbols") or []))
     else:
-        results.print_summary()
-        print(
-            f"\nCandidates in: {len(results.get('candidates') or [])}  ->  "
-            f"out: {results.summary and results.summary.get('candidate_count')}"
-        )
+        stocks = results.get("stocks") or []
+        if stocks:
+            render(
+                stocks,
+                [
+                    Column("symbol", "Symbol", style=SYMBOL),
+                    Column("total_invested", "Invested", align="right", fmt=format_inr),
+                    Column(
+                        "final_val",
+                        "Final Value",
+                        align="right",
+                        fmt=format_inr,
+                        style="bold green",
+                    ),
+                    Column(
+                        "profit", "Profit", align="right", fmt=format_inr, style_fn=pnl_style_fn
+                    ),
+                    Column(
+                        "xirr_pct",
+                        "XIRR %",
+                        align="right",
+                        fmt=lambda v: f"{float(v):+.1f}%",
+                        style="magenta",
+                    ),
+                ],
+                fmt=fmt,
+                title=f"Multibagger Momentum Pipeline (asof {asof}, top {top})",
+                width=output_width,
+            )
+        else:
+            results.print_summary()
+            print(
+                f"\nCandidates in: {len(results.get('candidates') or [])}  ->  "
+                f"out: {results.summary and results.summary.get('candidate_count')}"
+            )
     return results
 
 
@@ -125,16 +167,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--capital", type=float, default=None, help="lump-sum initial capital (INR)"
     )
-    parser.add_argument(
-        "--format", dest="output_format", choices=["table", "json"], default="table"
-    )
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
     run(
         asof=args.asof,
         top=args.top,
         sip_amount=args.sip_amount,
-        output_format=args.output_format,
+        output_format=str(opts.fmt.value),
         initial_capital=args.capital,
+        end_date=args.end_date,
+        output_width=opts.width,
     )
     return 0
 

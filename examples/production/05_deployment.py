@@ -35,7 +35,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -270,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strategies-dir", type=str, default="/opt/tantra/strategies")
     parser.add_argument("--python", type=str, default="/usr/bin/python3")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         strategy_name=args.strategy,
@@ -282,17 +287,51 @@ def main(argv: list[str] | None = None) -> int:
         python=args.python,
     )
 
-    if args.out:
+    if opts.fmt is OutputFormat.JSON or args.out:
         emit_json(result, args.out)
     elif args.output is None:
-        print("=== Systemd Service ===")
-        print(result["systemd_service"])
-        print("\n=== Docker Compose ===")
-        print(result["docker_compose"])
-        print("\n=== Dockerfile ===")
-        print(result["dockerfile"])
-        print("\n=== Environment Template ===")
-        print(result["env_template"])
+        rows = [
+            {
+                "artifact": "systemd_service",
+                "lines": len(result["systemd_service"].splitlines()),
+                "preview": result["systemd_service"].splitlines()[0],
+            },
+            {
+                "artifact": "docker_compose",
+                "lines": len(result["docker_compose"].splitlines()),
+                "preview": result["docker_compose"].splitlines()[0],
+            },
+            {
+                "artifact": "dockerfile",
+                "lines": len(result["dockerfile"].splitlines()),
+                "preview": result["dockerfile"].splitlines()[0],
+            },
+            {
+                "artifact": "env_template",
+                "lines": len(result["env_template"].splitlines()),
+                "preview": result["env_template"].splitlines()[0],
+            },
+        ]
+        render(
+            rows,
+            [
+                Column("artifact", "Template", style="bold cyan"),
+                Column("lines", "Lines", align="right", style="green"),
+                Column("preview", "Header", style="dim"),
+            ],
+            opts.fmt,
+            title=f"Deployment Templates ({args.strategy})",
+            width=opts.width,
+        )
+    else:
+        rows = [{"file": p} for p in result.get("files", [])]
+        render(
+            rows,
+            [Column("file", "Generated File", style="green")],
+            opts.fmt,
+            title=f"Deployment Files Written ({args.strategy})",
+            width=opts.width,
+        )
 
     return 0
 

@@ -18,10 +18,15 @@ Pitfalls::
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from tantra.display import Column, render
+
 from tantra_examples import SampleInstruments
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, format_inr, resolve_output
 
 INSTRUMENT = SampleInstruments.NIFTY50
 SYMBOL = "NFO:NIFTY"
@@ -204,14 +209,16 @@ def implied_volatility(
     raise ValueError("implied-volatility solver did not converge")
 
 
-def main() -> dict[str, object]:
+def main(
+    spot: Decimal = Decimal("24950.00"),
+    strike: Decimal = Decimal("25000.00"),
+    dte: int = 30,
+    volatility: Decimal = Decimal("0.20"),
+    risk_free_rate: Decimal = Decimal("0.07"),
+) -> dict[str, object]:
     # A synthetic NFO weekly: spot near strike, 30 days to expiry, 7% rate.
-    spot = Decimal("24950.00")
-    strike = Decimal("25000.00")
-    time_to_expiry = Decimal(30) / Decimal(365)
-    risk_free_rate = Decimal("0.07")
+    time_to_expiry = Decimal(dte) / Decimal(365)
     dividend_yield = Decimal("0.00")
-    volatility = Decimal("0.20")
 
     call = greeks(spot, strike, time_to_expiry, risk_free_rate, dividend_yield, volatility, True)
     put = greeks(spot, strike, time_to_expiry, risk_free_rate, dividend_yield, volatility, False)
@@ -266,5 +273,47 @@ def _greeks_dict(value: Greeks) -> dict[str, str]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument("--spot", type=Decimal, default=Decimal("24950.00"), help="Spot price")
+    parser.add_argument("--strike", type=Decimal, default=Decimal("25000.00"), help="Strike price")
+    parser.add_argument("--dte", type=int, default=30, help="Days to expiry")
+    parser.add_argument("--iv", type=Decimal, default=Decimal("0.20"), help="Volatility")
+    parser.add_argument("--rate", type=Decimal, default=Decimal("0.07"), help="Risk-free rate")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(
+        spot=args.spot,
+        strike=args.strike,
+        dte=args.dte,
+        volatility=args.iv,
+        risk_free_rate=args.rate,
+    )
+    call_g = res["call"]
+    put_g = res["put"]
+    assert isinstance(call_g, dict) and isinstance(put_g, dict)
+    rows = [
+        {"kind": "CALL", **call_g},
+        {"kind": "PUT", **put_g},
+    ]
+    render(
+        rows,
+        [
+            Column("kind", "Kind", style="bold cyan"),
+            Column("price", "Price", align="right", style="bold green", fmt=format_inr),
+            Column("delta", "Delta", align="right", style="yellow"),
+            Column("gamma", "Gamma", align="right", style="magenta"),
+            Column("theta", "Theta", align="right", style="red"),
+            Column("vega", "Vega", align="right", style="cyan"),
+        ],
+        opts.fmt,
+        title=f"Black-Scholes Greeks ({res['symbol']} | IV={res['implied_volatility']})",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

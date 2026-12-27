@@ -13,10 +13,15 @@ Pitfalls::
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from tantra.display import Column, render
+
 from tantra_examples import Bar, SampleInstruments, synthetic_bars
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, format_inr, resolve_output
 
 
 @dataclass
@@ -30,16 +35,21 @@ class Order:
     fill_price: Decimal | None = None
 
 
-def main() -> dict[str, object]:
-    instrument = SampleInstruments.RELIANCE
-    bars = synthetic_bars(instrument, days=120, seed=3, base_price_paise=245_000)
+def main(
+    symbol: str = SampleInstruments.RELIANCE.value,
+    days: int = 120,
+    seed: int = 3,
+    qty: str = "10",
+) -> dict[str, object]:
+    bars = synthetic_bars(symbol, days=days, seed=seed, base_price_paise=245_000)
 
     # Market order fills at the next close.
-    market = Order("buy", Decimal("10"), "market")
+    qty_d = Decimal(qty)
+    market = Order("buy", qty_d, "market")
     fill(market, bars[0])
 
     # Limit buy resting below the market stays open.
-    limit = Order("buy", Decimal("10"), "limit", limit_price=bars[0].close - Decimal("2"))
+    limit = Order("buy", qty_d, "limit", limit_price=bars[0].close - Decimal("2"))
     fill(limit, bars[0])
 
     # A later dip fills the resting limit.
@@ -48,7 +58,7 @@ def main() -> dict[str, object]:
             fill(limit, bar)
 
     return {
-        "instrument": instrument.value,
+        "instrument": symbol,
         "market_status": market.status,
         "market_fill_price": str(market.fill_price),
         "limit_status": limit.status,
@@ -79,5 +89,44 @@ def fill(order: Order, bar: Bar) -> None:
         order.fill_price = order.limit_price
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument(
+        "--symbol", default=SampleInstruments.RELIANCE.value, help="Instrument symbol"
+    )
+    parser.add_argument("--days", type=int, default=120, help="Number of synthetic bars")
+    parser.add_argument("--seed", type=int, default=3, help="Deterministic RNG seed")
+    parser.add_argument("--qty", default="10", help="Order quantity")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(symbol=args.symbol, days=args.days, seed=args.seed, qty=args.qty)
+    rows = [
+        {
+            "order": "Market Buy",
+            "status": res["market_status"],
+            "fill_price": format_inr(res["market_fill_price"]),
+        },
+        {
+            "order": "Limit Buy",
+            "status": res["limit_status"],
+            "fill_price": format_inr(res["limit_fill_price"]),
+        },
+    ]
+    render(
+        rows,
+        [
+            Column("order", "Order", style="bold cyan"),
+            Column("status", "Status", style="yellow"),
+            Column("fill_price", "Fill Price", align="right", style="green"),
+        ],
+        opts.fmt,
+        title=f"Order Lifecycle ({args.symbol})",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

@@ -34,7 +34,10 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -150,11 +153,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=9090)
     parser.add_argument("--duration", type=int, default=10)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(port=args.port, duration=args.duration)
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [{"metric_line": line} for line in result["metrics_sample"] if line]
+        render(
+            rows,
+            [Column("metric_line", "Prometheus Sample", style="cyan")],
+            opts.fmt,
+            title=(
+                f"Monitoring Endpoint (port={result['port']}, "
+                f"duration={result['duration_seconds']}s)"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from decimal import Decimal
 from typing import Any
 
 from tantra.base import Strategy
@@ -70,10 +71,11 @@ class SmaCrossover(Strategy):
             return  # still warming up
 
         position = self.position(bar.instrument_id)
+        qty = Decimal(str(self.quantity))
         if fast_val > slow_val and position <= 0:
-            self.buy(bar.instrument_id, self.quantity)
+            self.buy(bar.instrument_id, qty)
         elif fast_val < slow_val and position >= 0:
-            self.sell(bar.instrument_id, self.quantity)
+            self.sell(bar.instrument_id, qty)
 
 
 def run(

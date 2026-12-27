@@ -46,13 +46,20 @@ from tantra.algo_analytics.monte_carlo import (
     offsets_to_ranges,
 )
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Sma
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.metrics import curve_metrics
-from tantra_examples.output import print_data_source_banner
+from tantra_examples.output import (
+    OutputFormat,
+    add_output_args,
+    format_inr,
+    print_data_source_banner,
+    resolve_output,
+)
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -288,7 +295,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shock", type=str, default=None, help="Apply slippage shock: '2x' for 2x")
     parser.add_argument("--synthetic", action="store_true", help="Use synthetic bars")
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         symbol=args.symbol,
@@ -305,7 +315,48 @@ def main(argv: list[str] | None = None) -> int:
         use_synthetic=args.synthetic,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+    if args.out:
+        import json
+
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    base = result["base"]
+    if opts.fmt is OutputFormat.PLAIN:
+        print(f"passed={base['passed']} cv={base['cv_final_equity']:.4f}")
+        return 0
+
+    rows = [
+        {
+            "offset": off,
+            "final_equity": eq,
+            "max_dd_pct": dd,
+        }
+        for off, eq, dd in zip(
+            base["offsets"], base["final_equities"], base["max_drawdown_pcts"], strict=False
+        )
+    ]
+    render(
+        rows,
+        [
+            Column("offset", "Start Offset (bars)", align="right", style="bold cyan"),
+            Column(
+                "final_equity", "Final Equity", align="right", fmt=format_inr, style="bold green"
+            ),
+            Column(
+                "max_dd_pct", "Max DD %", align="right", fmt=lambda v: f"{v:.2f}%", style="yellow"
+            ),
+        ],
+        fmt=opts.fmt,
+        title=(
+            f"Monte Carlo Perturbation ({args.symbol}, CV={base['cv_final_equity']:.3f}, "
+            f"DD spread={base['drawdown_spread']:.2f}%, passed={base['passed']})"
+        ),
+        width=opts.width,
+    )
     return 0
 
 

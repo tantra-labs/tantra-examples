@@ -18,13 +18,17 @@ Pitfalls::
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from tantra.display import SYMBOL, Column, render
 from tantra.quant import covariance_matrix, mean, returns, solve_linear_system
 
 from tantra_examples import Bar, SampleInstruments, synthetic_bars
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, resolve_output
 
 EPS = Decimal("1e-9")
 ANNUALIZATION = Decimal(252)
@@ -127,16 +131,16 @@ def _check(
     return AllocationResult(weights=weights, sums_to_one=sums_to_one, respects_bounds=respects)
 
 
-def main() -> dict[str, object]:
+def main(days: int = 120, risk_free_rate: str = "0.05") -> dict[str, object]:
     as_of = datetime(2024, 6, 28, tzinfo=UTC)
     bars_by_instrument = [
-        synthetic_bars(instrument.value, days=120, seed=index + 1)
+        synthetic_bars(instrument.value, days=days, seed=index + 1)
         for index, instrument in enumerate(UNIVERSE)
     ]
     expected_returns, covariance = _annualized_moments(bars_by_instrument)
 
-    risk_free_rate = Decimal("0.05")
-    mv = _check(mean_variance(expected_returns, covariance, risk_free_rate), None)
+    rfr_d = Decimal(risk_free_rate)
+    mv = _check(mean_variance(expected_returns, covariance, rfr_d), None)
     rp = _check(risk_parity(covariance), None)
 
     # RELIANCE capped at 30% — a plausible single-name concentration limit.
@@ -166,5 +170,56 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument("--days", type=int, default=120, help="Number of synthetic bars")
+    parser.add_argument("--risk-free-rate", default="0.05", help="Risk-free rate")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(days=args.days, risk_free_rate=args.risk_free_rate)
+    univ = res["universe"]
+    mv_w = res["mean_variance_weights"]
+    rp_w = res["risk_parity_weights"]
+    rpb_w = res["risk_parity_bounded_weights"]
+    assert (
+        isinstance(univ, list)
+        and isinstance(mv_w, list)
+        and isinstance(rp_w, list)
+        and isinstance(rpb_w, list)
+    )
+    rows = [
+        {
+            "symbol": sym,
+            "mv_pct": float(m) * 100.0,
+            "rp_pct": float(r) * 100.0,
+            "rp_bounded_pct": float(rb) * 100.0,
+        }
+        for sym, m, r, rb in zip(univ, mv_w, rp_w, rpb_w, strict=True)
+    ]
+    render(
+        rows,
+        [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("mv_pct", "Mean-Var %", align="right", style="cyan", fmt=lambda v: f"{v:.2f}%"),
+            Column(
+                "rp_pct", "Risk-Parity %", align="right", style="yellow", fmt=lambda v: f"{v:.2f}%"
+            ),
+            Column(
+                "rp_bounded_pct",
+                "RP Bounded %",
+                align="right",
+                style="bold green",
+                fmt=lambda v: f"{v:.2f}%",
+            ),
+        ],
+        opts.fmt,
+        title="Portfolio Allocation",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

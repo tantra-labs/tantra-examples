@@ -29,12 +29,15 @@ Pitfalls::
 
 from __future__ import annotations
 
-import json
 import sys
 from typing import Any
 
 from tantra.ai.ask import translate_query
 from tantra.ai.llm.provider import ScriptedFakeLlm
+from tantra.display import Column, render
+
+from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["FILTER", "QUERY", "main", "run"]
 
@@ -42,13 +45,13 @@ QUERY = "stocks with volume above 1m and an RSI below 30"
 FILTER = "volume > 1000000 and rsi < 30"
 
 
-def run() -> dict[str, Any]:
+def run(query: str = QUERY, fake_response: str = FILTER) -> dict[str, Any]:
     """Tiny offline ask demo; the critic itself stays documented design."""
-    llm = ScriptedFakeLlm(responses=[FILTER])
-    result = translate_query(QUERY, llm)
+    llm = ScriptedFakeLlm(responses=[fake_response])
+    result = translate_query(query, llm)
     return {
         "ask_demo": {
-            "query": QUERY,
+            "query": query,
             "filter_text": result.filter_text,
             "repair_count": result.repair_count,
         },
@@ -59,8 +62,35 @@ def run() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    print(__doc__)
-    print(json.dumps(run(), indent=2, default=str))
+    parser = make_parser(__doc__)
+    parser.add_argument("--query", default=QUERY, help="Natural-language query")
+    parser.add_argument("--fake-response", default=FILTER, help="Scripted LLM response")
+    add_out_arg(parser)
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    result = run(query=args.query, fake_response=args.fake_response)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        ask = result["ask_demo"]
+        rows = [
+            {"field": "Query", "value": ask["query"]},
+            {"field": "Filter", "value": ask["filter_text"]},
+            {"field": "Repairs", "value": str(ask["repair_count"])},
+            {"field": "Critic Status", "value": result["critic_status"]},
+        ]
+        render(
+            rows,
+            [
+                Column("field", "Field", style="bold cyan"),
+                Column("value", "Value", style="green", max_width=64),
+            ],
+            opts.fmt,
+            title="Natural Language Critique (Ask Plumbing)",
+            width=opts.width,
+        )
     return 0
 
 

@@ -31,15 +31,18 @@ Pitfalls::
 from __future__ import annotations
 
 import datetime as dt
+import json
 import sys
 from typing import Any
 
 from tantra.bar import Bar
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Sma
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import bar as synth_bar
 from tantra_examples.synthetic import weekdays as weekdays_func
 
@@ -113,11 +116,54 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fast", type=int, default=10)
     parser.add_argument("--slow", type=int, default=30)
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(bars=args.bars, fast=args.fast, slow=args.slow)
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(result["models"].keys()))
+        return 0
+
+    rows = [
+        {
+            "model": name,
+            "fill_delay": m["fill_delay"],
+            "fills": m["fills"],
+            "first_fill": format_inr(m["first_fill_price"])
+            if m["first_fill_price"] is not None
+            else "-",
+            "last_fill": format_inr(m["last_fill_price"])
+            if m["last_fill_price"] is not None
+            else "-",
+        }
+        for name, m in result["models"].items()
+    ]
+    render(
+        rows,
+        [
+            Column("model", "Fill Model", style="bold cyan"),
+            Column("fill_delay", "Delay (bars)", align="right"),
+            Column("fills", "Fills", align="right"),
+            Column("first_fill", "First Fill", align="right", style="bold green"),
+            Column("last_fill", "Last Fill", align="right", style="bold yellow"),
+        ],
+        fmt=opts.fmt,
+        title=(
+            f"Latency / Fill Model Comparison "
+            f"(fast={args.fast}, slow={args.slow}, bars={args.bars})"
+        ),
+        width=opts.width,
+    )
     return 0
 
 

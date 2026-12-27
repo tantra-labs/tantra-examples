@@ -8,6 +8,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
+
 __all__ = [
     "add_out_arg",
     "emit_json",
@@ -42,12 +46,65 @@ def run_example(
     argv: list[str] | None = None,
     to_kwargs: Callable[[argparse.Namespace], dict[str, Any]] | None = None,
 ) -> int:
-    """Parse ``argv``, call ``run(**kwargs)``, emit its result as JSON, return 0."""
+    """Parse ``argv``, call ``run(**kwargs)``, emit JSON or a ``tantra.display`` table, return 0."""
     parser = make_parser(doc)
     if add_args:
         add_args(parser)
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
-    kwargs = to_kwargs(args) if to_kwargs else {k: v for k, v in vars(args).items() if k != "out"}
-    emit_json(run(**kwargs), args.out)
+    opts = resolve_output(args)
+    if to_kwargs:
+        kwargs = to_kwargs(args)
+    else:
+        kwargs = {
+            k: v for k, v in vars(args).items() if k not in ("out", "output_format", "output_width")
+        }
+    result = run(**kwargs)
+
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    if opts.fmt is OutputFormat.PLAIN:
+        if isinstance(result, dict):
+            strat = result.get("strategy")
+            name = strat.get("name") if isinstance(strat, dict) else strat
+            print(name or "ok")
+        else:
+            print(result)
+        return 0
+
+    rows: list[dict[str, Any]] = []
+    if isinstance(result, dict):
+        for k, v in result.items():
+            if isinstance(v, dict):
+                summary_val = ", ".join(
+                    f"{sk}={len(sv) if isinstance(sv, list) else sv}"
+                    for sk, sv in list(v.items())[:5]
+                )
+                rows.append({"field": k, "value": summary_val})
+            elif isinstance(v, list):
+                rows.append({"field": k, "value": f"{len(v)} items"})
+            else:
+                rows.append({"field": k, "value": str(v)})
+    else:
+        rows.append({"field": "result", "value": str(result)})
+
+    title = (doc or "Tantra Example").strip().splitlines()[0]
+    render(
+        rows,
+        [
+            Column("field", "Field", style="bold cyan"),
+            Column("value", "Value", style="green"),
+        ],
+        fmt=opts.fmt,
+        title=title,
+        width=opts.width,
+    )
     return 0

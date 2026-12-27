@@ -37,12 +37,14 @@ from datetime import UTC
 from typing import Any
 
 from tantra.base import Strategy
+from tantra.display import Column, pnl_style_fn, render
 from tantra.indicators import Sma
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.metrics import curve_metrics
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -228,7 +230,10 @@ def main(argv: list[str] | None = None) -> int:
         "--min-trades", type=int, default=3, help="closed trades needed for a pair to be ranked"
     )
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         bars=args.bars,
@@ -238,7 +243,57 @@ def main(argv: list[str] | None = None) -> int:
         min_trades=args.min_trades,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+    if args.out:
+        import json
+
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    top_rows = (result.get("pareto_frontier") or result["all"])[:15]
+    if opts.fmt is OutputFormat.PLAIN:
+        best = result.get("best_by_sharpe")
+        print(f"best={best['fast']}/{best['slow']}" if best else "none")
+        return 0
+
+    rows = [
+        {
+            "fast": r["fast"],
+            "slow": r["slow"],
+            "fills": r.get("fills", 0),
+            "sharpe": r.get("sharpe", 0.0),
+            "return_pct": r.get("return_pct", 0.0),
+            "max_dd_pct": r.get("max_dd_pct", 0.0),
+        }
+        for r in top_rows
+    ]
+    render(
+        rows,
+        [
+            Column("fast", "Fast", align="right", style="bold cyan"),
+            Column("slow", "Slow", align="right", style="cyan"),
+            Column("fills", "Fills", align="right"),
+            Column("sharpe", "Sharpe", align="right", fmt=lambda v: f"{v:.2f}", style="magenta"),
+            Column(
+                "return_pct",
+                "Return %",
+                align="right",
+                fmt=lambda v: f"{v:+.2f}%",
+                style_fn=pnl_style_fn,
+            ),
+            Column(
+                "max_dd_pct", "Max DD %", align="right", fmt=lambda v: f"{v:.2f}%", style="yellow"
+            ),
+        ],
+        fmt=opts.fmt,
+        title=(
+            f"Concurrent Grid Search "
+            f"({result['total_combinations']} combos, workers={args.workers})"
+        ),
+        width=opts.width,
+    )
     return 0
 
 

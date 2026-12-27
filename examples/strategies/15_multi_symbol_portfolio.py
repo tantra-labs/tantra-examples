@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
+from decimal import Decimal
 from typing import Any, ClassVar, override
 
 from tantra.bar import Bar
@@ -184,7 +185,7 @@ class MultiSymbolPortfolio(Strategy):
             spend = min(needed_val, self._cash * 0.95)
             qty = int(spend / price) if price > 0 else 0
             if qty > 0:
-                self.buy(iid, float(qty))
+                self.buy(iid, Decimal(qty))
 
     def _rebalance_symbol(self, iid: InstrumentId, price: float, current_pos: float) -> None:
         pv = self._estimate_portfolio_value()
@@ -197,9 +198,9 @@ class MultiSymbolPortfolio(Strategy):
             delta_qty = int(abs(diff_val) / price)
             if diff_val < 0 and delta_qty > 0:
                 sell_qty = min(current_pos, float(delta_qty))
-                self.sell(iid, sell_qty)
+                self.sell(iid, Decimal(str(sell_qty)))
             elif diff_val > 0 and delta_qty > 0 and self._cash >= delta_qty * price:
-                self.buy(iid, float(delta_qty))
+                self.buy(iid, Decimal(delta_qty))
 
 
 def run(

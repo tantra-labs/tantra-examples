@@ -36,6 +36,7 @@ import json
 import os
 import random
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -44,12 +45,14 @@ from tantra.ai.llm.provider import ScriptedFakeLlm
 from tantra.algo_analytics import deflated_sharpe
 from tantra.bar import Bar
 from tantra.base import Strategy
+from tantra.display import Column, render
 from tantra.indicators import Rsi
 from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.testing import replay
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import oscillating_bars
 
 __all__ = ["main", "run"]
@@ -240,9 +243,9 @@ class RsiMeanReversion(Strategy):
             return
         position = self.position(bar.instrument_id)
         if float(rsi) < self.oversold and position <= 0:
-            self.buy(bar.instrument_id, self.quantity)
+            self.buy(bar.instrument_id, Decimal(str(self.quantity)))
         elif float(rsi) > self.overbought and position > 0:
-            self.sell(bar.instrument_id, position)
+            self.sell(bar.instrument_id, Decimal(str(position)))
 
 
 def run(
@@ -384,7 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         help="LLM backend; fake is offline and deterministic",
     )
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         underlying=args.underlying,
@@ -394,7 +399,29 @@ def main(argv: list[str] | None = None) -> int:
         llm=args.llm,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        bt = result["backtest"]
+        dsr = result["dsr"]
+        rows = [
+            {"metric": "LLM Backend", "value": result["config"]["llm"]},
+            {"metric": "Fills", "value": str(bt["n_fills"])},
+            {"metric": "Final Equity", "value": format_inr(bt["final_equity"])},
+            {"metric": "Observed Sharpe", "value": f"{bt['observed_sharpe']:.3f}"},
+            {"metric": "Deflated Sharpe", "value": f"{dsr['value']:.3f}"},
+            {"metric": "Decision", "value": dsr["decision"].upper()},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"Autonomous Quant ({args.underlying} | trials={dsr['n_trials']})",
+            width=opts.width,
+        )
     return 0
 
 

@@ -41,19 +41,32 @@ Pitfalls::
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 from tantra.bar import Bar
 from tantra.base import Strategy
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.markets.india.universes import resolve_universe
 from tantra.sizing import whole_shares
 
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
+
 try:
     import alpha30_constituents
 except ImportError:
-    from universes import alpha30_constituents  # type: ignore[import-not-found]
+    try:
+        from universes import alpha30_constituents  # type: ignore[import-not-found]
+    except ImportError:
+        _a30_path = Path(__file__).with_name("alpha30_constituents.py")
+        _a30_spec = importlib.util.spec_from_file_location("alpha30_constituents", _a30_path)
+        assert _a30_spec is not None and _a30_spec.loader is not None
+        alpha30_constituents = importlib.util.module_from_spec(_a30_spec)
+        _a30_spec.loader.exec_module(alpha30_constituents)
 
 
 load_alpha30 = alpha30_constituents.load_alpha30
@@ -240,8 +253,58 @@ def _bar_day(bar: Bar, now_ns: int) -> date:
     )
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Inspect UniverseEqualWeightRebalance configuration and resolved universe."
+    )
+    parser.add_argument("--universe", default=UNIVERSE_NAME, help="Universe name")
+    parser.add_argument("--exchange", default="NSE", help="Exchange code")
+    parser.add_argument("--capital", type=float, default=1_000_000.0, help="Initial capital (INR)")
+    parser.add_argument("--allocation", type=float, default=0.98, help="Portfolio allocation ratio")
+    parser.add_argument("--rebalance-days", type=int, default=15, help="Rebalance interval (days)")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    strat = UniverseEqualWeightRebalance(
+        capital=args.capital,
+        allocation=args.allocation,
+        rebalance_days=args.rebalance_days,
+        exchange=args.exchange,
+        universe=args.universe,
+    )
+    members = sorted(strat._resolve(), key=lambda x: x.symbol)
+    weight_pct = round(100.0 / len(members), 2) if members else 0.0
+    target_inr = (args.capital * args.allocation / len(members)) if members else 0.0
+    rows = [
+        {
+            "symbol": iid.symbol,
+            "exchange": iid.exchange,
+            "weight_pct": weight_pct,
+            "target_inr": target_inr,
+        }
+        for iid in members
+    ]
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(r["symbol"] for r in rows))
+        return 0
+    render(
+        rows,
+        [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("exchange", "Exchange", style="magenta"),
+            Column("weight_pct", "Weight %", align="right", fmt=lambda v: f"{v:.2f}%"),
+            Column("target_inr", "Target", align="right", fmt=format_inr, style="bold green"),
+        ],
+        fmt=opts.fmt,
+        title=(
+            f"UniverseEqualWeightRebalance ({args.universe}, "
+            f"rebalance={args.rebalance_days}d, capital={format_inr(args.capital)})"
+        ),
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    # Quick smoke test of membership resolution
-    members = load_alpha30()
-    print(f"nifty200_alpha_30 → {len(members)} names (via 03 helper)")
-    print("04_universe_rebalance ready — drop into a StrategyRunner.")
+    raise SystemExit(main())

@@ -34,8 +34,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.paper import PaperSession
+
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 
 def serialize_fill(fill: Any) -> dict[str, Any]:
@@ -50,15 +53,21 @@ def serialize_fill(fill: Any) -> dict[str, Any]:
     }
 
 
-def run(seed: int = 7, cash: str = "1000000") -> dict[str, Any]:
+def run(
+    seed: int = 7,
+    cash: str = "1000000",
+    symbol: str = "RELIANCE",
+    price: str = "100",
+    qty: str = "10",
+) -> dict[str, Any]:
     """A deterministic paper round trip: resting limit buy, crossing market sell."""
     session = PaperSession(cash=Decimal(cash), seed=seed)
-    reliance = InstrumentId("RELIANCE", "NSE")
-    session.set_market_price(reliance, Decimal("100"))
+    reliance = InstrumentId(symbol, "NSE")
+    session.set_market_price(reliance, Decimal(price))
     buy_id = session.place_order(
-        reliance, "BUY", Decimal("10"), order_type="LIMIT", limit_price=Decimal("100")
+        reliance, "BUY", Decimal(qty), order_type="LIMIT", limit_price=Decimal(price)
     )
-    sell_id = session.place_order(reliance, "SELL", Decimal("10"), order_type="MARKET")
+    sell_id = session.place_order(reliance, "SELL", Decimal(qty), order_type="MARKET")
     session.advance_to("2023-11-14T22:14:00Z")
 
     return {
@@ -77,18 +86,46 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--seed", default=7, type=int, help="Latency RNG seed (default: 7).")
     parser.add_argument("--cash", default="1000000", help="Initial cash (default: 1000000).")
+    parser.add_argument("--symbol", default="RELIANCE", help="Symbol to trade (default: RELIANCE).")
+    parser.add_argument("--price", default="100", help="Market & limit price (default: 100).")
+    parser.add_argument("--qty", default="10", help="Order quantity (default: 10).")
     parser.add_argument(
         "--out",
         default=None,
         help="Optional path to write the JSON result to.",
     )
+    add_output_args(parser)
 
     args = parser.parse_args(argv)
-    result = run(seed=args.seed, cash=args.cash)
+    opts = resolve_output(args)
+    result = run(
+        seed=args.seed,
+        cash=args.cash,
+        symbol=args.symbol,
+        price=args.price,
+        qty=args.qty,
+    )
     text = json.dumps(result, indent=2, default=str) + "\n"
     if args.out:
         Path(args.out).write_text(text)
-    sys.stdout.write(text)
+    if opts.fmt is OutputFormat.JSON:
+        sys.stdout.write(text)
+    else:
+        cols = [
+            Column("fill_id", "Fill ID", style="dim"),
+            Column("instrument", "Instrument", style=SYMBOL),
+            Column("side", "Side", style="bold yellow"),
+            Column("quantity", "Qty", align="right", style="white"),
+            Column("price", "Price", align="right", style="cyan", fmt=lambda v: format_inr(v)),
+            Column("timestamp", "Timestamp", style="dim"),
+        ]
+        render(
+            result["fills"],
+            cols,
+            opts.fmt,
+            title=f"Paper Fills (seed={result['seed']} | Equity={format_inr(result['equity'])})",
+            width=opts.width,
+        )
     return 0
 
 

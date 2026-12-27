@@ -35,9 +35,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tantra.display import SYMBOL, Column, render
+
 from tantra_examples.amfi import AmfiNavLoader
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -90,7 +93,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", type=lambda s: dt.date.fromisoformat(s), default=None)
     parser.add_argument("--latest", action="store_true", help="Fetch only latest NAV")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         scheme=args.scheme,
@@ -100,7 +105,62 @@ def main(argv: list[str] | None = None) -> int:
         latest=args.latest,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    elif result["type"] == "latest":
+        pt = result["nav_point"]
+        render(
+            [{"scheme": result["scheme"], "date": pt["date"], "nav": pt["nav"]}],
+            [
+                Column("scheme", "Scheme", style=SYMBOL),
+                Column("date", "Date", style="cyan"),
+                Column(
+                    "nav",
+                    "NAV",
+                    align="right",
+                    style="bold green",
+                    fmt=lambda v: f"{float(v):,.4f}",
+                ),
+            ],
+            opts.fmt,
+            title=f"Latest AMFI NAV ({result['scheme']})",
+            width=opts.width,
+        )
+    elif result["type"] == "scheme":
+        pts = result["nav_points"]
+        preview = pts[-10:] if len(pts) > 10 else pts
+        render(
+            preview,
+            [
+                Column("date", "Date", style="cyan"),
+                Column(
+                    "nav",
+                    "NAV",
+                    align="right",
+                    style="bold green",
+                    fmt=lambda v: f"{float(v):,.4f}",
+                ),
+            ],
+            opts.fmt,
+            title=f"AMFI NAV History ({result['scheme']} | {result['count']} points)",
+            width=opts.width,
+        )
+    else:
+        rows = [
+            {"scheme": code, "points": len(pts), "latest_nav": pts[-1]["nav"] if pts else 0}
+            for code, pts in result["schemes"].items()
+        ]
+        render(
+            rows,
+            [
+                Column("scheme", "Scheme", style=SYMBOL),
+                Column("points", "Points", align="right", style="cyan"),
+                Column("latest_nav", "Latest NAV", align="right", style="green"),
+            ],
+            opts.fmt,
+            title=f"AMFI Category ({result['category']} | {result['scheme_count']} schemes)",
+            width=opts.width,
+        )
     return 0
 
 

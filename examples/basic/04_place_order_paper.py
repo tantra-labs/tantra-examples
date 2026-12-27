@@ -42,6 +42,7 @@ import asyncio
 import contextlib
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -54,9 +55,12 @@ from tantra.adapters import (
 )
 from tantra.adapters.errors import AdapterError
 from tantra.adapters.testing import FakeAdapter
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.order import OrderIntent, OrderSide
 from tantra.trade import Trade
+
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 # Ensure reference fake is registered for testing and offline development
 if "fake" not in available_adapters():
@@ -106,16 +110,23 @@ def serialize_trade(trade: Trade) -> dict[str, Any]:
     }
 
 
-async def _run_async(adapter: str = "fake", **config: Any) -> dict[str, Any]:
+async def _run_async(
+    adapter: str = "fake",
+    *,
+    symbol: str = "RELIANCE",
+    qty: float = 10.0,
+    limit_price: float = 2400.0,
+    **config: Any,
+) -> dict[str, Any]:
     inst = resolve_execution_adapter(adapter, **config)
     await inst.connect()
 
     try:
-        reliance = InstrumentId("RELIANCE", "NSE")
+        reliance = InstrumentId(symbol, "NSE")
         tcs = InstrumentId("TCS", "NSE")
 
         # 1. Market buy that fills at the ask
-        market_intent = OrderIntent.market_buy(reliance, 10.0)
+        market_intent = OrderIntent.market_buy(reliance, Decimal(str(qty)))
         fill = await inst.place_order(
             market_intent, product=Product.DELIVERY, client_order_id="reliance-buy"
         )
@@ -134,7 +145,7 @@ async def _run_async(adapter: str = "fake", **config: Any) -> dict[str, Any]:
         }
 
         # 3. Non-marketable limit rests then cancels
-        limit_intent = OrderIntent.limit_buy(reliance, 1.0, 2400.0)
+        limit_intent = OrderIntent.limit_buy(reliance, Decimal("1"), Decimal(str(limit_price)))
         accepted = await inst.place_order(
             limit_intent, product=Product.DELIVERY, client_order_id="reliance-limit"
         )
@@ -142,7 +153,7 @@ async def _run_async(adapter: str = "fake", **config: Any) -> dict[str, Any]:
         cancelled = await inst.order_status(accepted.order_id)
 
         # 4. Oversized buy rejected as data, not an exception
-        rejected_intent = OrderIntent.market_buy(tcs, 1000.0)
+        rejected_intent = OrderIntent.market_buy(tcs, Decimal("1000"))
         rejected = await inst.place_order(
             rejected_intent, product=Product.DELIVERY, client_order_id="tcs-oversized"
         )
@@ -186,13 +197,16 @@ def run(
     adapter: str = "fake",
     *,
     allow_live: bool | None = None,
+    symbol: str = "RELIANCE",
+    qty: float = 10.0,
+    limit_price: float = 2400.0,
     **config: Any,
 ) -> dict[str, Any]:
     """Execute a paper order sequence and return the intents, reports, and books."""
     cfg = dict(config)
     if adapter != "fake":
         cfg.setdefault("allow_live", allow_live)
-    return asyncio.run(_run_async(adapter, **cfg))
+    return asyncio.run(_run_async(adapter, symbol=symbol, qty=qty, limit_price=limit_price, **cfg))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -203,6 +217,14 @@ def main(argv: list[str] | None = None) -> int:
         "--adapter",
         default="fake",
         help="Adapter name (default: fake)",
+    )
+    parser.add_argument("--symbol", default="RELIANCE", help="Primary symbol (default: RELIANCE)")
+    parser.add_argument("--qty", type=float, default=10.0, help="Market buy quantity (default: 10)")
+    parser.add_argument(
+        "--limit-price",
+        type=float,
+        default=2400.0,
+        help="Resting limit buy price (default: 2400.0)",
     )
     parser.add_argument(
         "--allow-live",
@@ -215,17 +237,58 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional path to write the JSON result to.",
     )
+    add_output_args(parser)
 
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
     try:
-        result = run(adapter=args.adapter, allow_live=args.allow_live)
+        result = run(
+            adapter=args.adapter,
+            allow_live=args.allow_live,
+            symbol=args.symbol,
+            qty=args.qty,
+            limit_price=args.limit_price,
+        )
     except (AdapterError, ValueError) as err:
         sys.exit(str(err))
 
     text = json.dumps(result, indent=2, default=str) + "\n"
     if args.out:
         Path(args.out).write_text(text)
-    sys.stdout.write(text)
+    if opts.fmt is OutputFormat.JSON:
+        sys.stdout.write(text)
+    else:
+        rows = [
+            {
+                "order_id": o["order_id"],
+                "status": o["status"],
+                "product": o["product"] or "-",
+                "qty": o["quantity"],
+                "filled": o["filled_quantity"],
+                "avg_price": o["average_price"] or o["price"] or 0.0,
+                "reason": o["reject_reason"] or "-",
+            }
+            for o in result["orders"]
+        ]
+        cols = [
+            Column("order_id", "Order ID", style=SYMBOL),
+            Column("status", "Status", style="bold yellow"),
+            Column("product", "Product", style="magenta"),
+            Column("qty", "Qty", align="right"),
+            Column("filled", "Filled", align="right", style="green"),
+            Column("avg_price", "Price", align="right", style="cyan", fmt=lambda v: format_inr(v)),
+            Column("reason", "Note", style="dim", max_width=36),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"Order Book ({result['adapter']} | "
+                f"Cash: {format_inr(result['funds']['available_cash'])})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

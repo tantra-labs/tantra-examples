@@ -47,6 +47,7 @@ import sys
 from decimal import Decimal as D
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_greeks, bs_price
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
@@ -55,6 +56,7 @@ from tantra_examples.options import (
     check_greek_bounds,
     option_sell_stt,
 )
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -314,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vega-bound", type=D, default=D("0.50"))
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     if args.wings is not None:
         args.put_short = args.spot - args.wings
@@ -339,7 +343,30 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        r = result["risk"]
+        rows = [
+            {"metric": "Net Credit", "value": format_inr(s["net_credit"])},
+            {"metric": "Risk Breaches", "value": str(r["breach_count"])},
+            {"metric": "Hedge Trades", "value": str(result["hedge"]["trade_count"])},
+            {"metric": "Close P&L", "value": format_inr(s["close_pnl"])},
+            {"metric": "Hedge Cash", "value": format_inr(s["hedge_cash"])},
+            {"metric": "Net P&L (after STT)", "value": format_inr(s["net_pnl"])},
+            {"metric": "Return on Credit", "value": f"{float(s['return_on_credit_pct']):+.2f}%"},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"Iron Condor Hedging ({args.underlying} | DTE={args.dte})",
+            width=opts.width,
+        )
     return 0
 
 

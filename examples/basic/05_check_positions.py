@@ -192,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             "json for pipes/exchange)"
         ),
     )
+    parser.add_argument("--width", type=int, default=None, help="Fixed output width")
     args = parser.parse_args(argv)
 
     try:
@@ -252,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 ],
                 title="Open Positions",
+                width=args.width,
             )
 
         trade_rows = [
@@ -275,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
                     Column("price", "Price", align="right", style="green"),
                 ],
                 title="Executed Trades",
+                width=args.width,
             )
     else:
         emit_json(result, args.out)

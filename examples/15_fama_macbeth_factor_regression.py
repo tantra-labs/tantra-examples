@@ -18,10 +18,15 @@ Pitfalls::
 from __future__ import annotations
 
 import random
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 
+from tantra.display import Column, render
 from tantra.quant import mean, ols, std_dev
+
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, resolve_output
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,10 +103,12 @@ def _pct(rng: random.Random) -> Decimal:
     return Decimal(rng.randint(-100, 100)) / Decimal(10000)
 
 
-def main() -> dict[str, object]:
+def main(
+    periods: int = 12, assets: int = 8, factors: int = 2, seed: int = 2024
+) -> dict[str, object]:
     # Deterministic synthetic panel: T=12 periods, N=8 assets, K=2 factors.
-    rng = random.Random(2024)
-    t, n, k = 12, 8, 2
+    rng = random.Random(seed)
+    t, n, k = periods, assets, factors
     factor_returns = [[_pct(rng) for _ in range(k)] for _ in range(t)]
     assets_ts: list[list[Decimal]] = []
     for _ in range(n):
@@ -132,5 +139,37 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument("--periods", type=int, default=12, help="Number of periods")
+    parser.add_argument("--assets", type=int, default=8, help="Number of assets")
+    parser.add_argument("--factors", type=int, default=2, help="Number of factors")
+    parser.add_argument("--seed", type=int, default=2024, help="Deterministic RNG seed")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(periods=args.periods, assets=args.assets, factors=args.factors, seed=args.seed)
+    lambdas = res["lambda"]
+    t_stats = res["t_stats"]
+    assert isinstance(lambdas, list) and isinstance(t_stats, list)
+    rows = [
+        {"factor": f"Factor {i + 1}", "lambda": lam, "t_stat": ts}
+        for i, (lam, ts) in enumerate(zip(lambdas, t_stats, strict=True))
+    ]
+    render(
+        rows,
+        [
+            Column("factor", "Factor", style="bold cyan"),
+            Column("lambda", "Lambda Hat", align="right", style="green"),
+            Column("t_stat", "t-stat", align="right", style="yellow"),
+        ],
+        opts.fmt,
+        title=f"Fama-MacBeth Regression (T={res['n_periods']}, N={res['n_assets']})",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

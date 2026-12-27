@@ -14,12 +14,21 @@ Pitfalls::
 from __future__ import annotations
 
 import csv
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples import SampleInstruments, synthetic_bars
-from tantra_examples.output import print_data_source_banner
+from tantra_examples.cli import make_parser
+from tantra_examples.output import (
+    add_output_args,
+    format_inr,
+    print_data_source_banner,
+    resolve_output,
+)
 
 
 def _write_bars_csv(bars: list[Any], path: Path) -> None:
@@ -45,18 +54,18 @@ def _read_bars_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def main() -> dict[str, object]:
-    instrument = SampleInstruments.NIFTY50
-    seed = 42
+def main(
+    symbol: str = SampleInstruments.NIFTY50.value, days: int = 250, seed: int = 42
+) -> dict[str, object]:
     print_data_source_banner("synthetic", seed=seed)
-    bars = synthetic_bars(instrument, days=250, seed=seed)
+    bars = synthetic_bars(symbol, days=days, seed=seed)
     with tempfile.TemporaryDirectory() as tmp:
         csv_path = Path(tmp) / "bars.csv"
         _write_bars_csv(bars, csv_path)
         rows = _read_bars_csv(csv_path)
 
     return {
-        "instrument": instrument.value,
+        "instrument": symbol,
         "data_source": f"synthetic (seed={seed})",
         "bars_generated": len(bars),
         "rows_reloaded": len(rows),
@@ -66,5 +75,31 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument(
+        "--symbol", default=SampleInstruments.NIFTY50.value, help="Instrument symbol"
+    )
+    parser.add_argument("--days", type=int, default=250, help="Number of synthetic bars")
+    parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(symbol=args.symbol, days=args.days, seed=args.seed)
+    rows = [
+        {"field": k, "value": format_inr(v) if k == "last_close" else str(v)}
+        for k, v in res.items()
+    ]
+    render(
+        rows,
+        [Column("field", "Field", style="bold cyan"), Column("value", "Value", style="green")],
+        opts.fmt,
+        title=f"Loading Data ({args.symbol})",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

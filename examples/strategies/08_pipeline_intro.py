@@ -35,7 +35,10 @@ import json
 import sys
 from typing import Any
 
+from tantra.display import SYMBOL, Column, render
+
 from tantra_examples.cli import make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 from tantra_examples.pipeline import EqualWeightSizer, Pipeline, Step
 
 __all__ = ["main"]
@@ -68,32 +71,82 @@ class AnnotateStep(Step):
         return ctx
 
 
-def build_pipeline() -> Pipeline:
+def build_pipeline(
+    symbols: list[str] | None = None,
+    tag: str = "stage_2_candidates",
+) -> Pipeline:
     """Pipeline used by :func:`run` and the examples below."""
-    return (
-        ListUniverse(["RELIANCE", "TCS"])
-        >> AnnotateStep("stage_2_candidates")
-        >> EqualWeightSizer()
-    )
+    return ListUniverse(symbols or ["RELIANCE", "TCS"]) >> AnnotateStep(tag) >> EqualWeightSizer()
 
 
-def run() -> dict[str, Any]:
+def run(
+    symbols: list[str] | None = None,
+    tag: str = "stage_2_candidates",
+) -> dict[str, Any]:
     """Drive the pipeline and return the final context."""
-    return build_pipeline().run()
+    return build_pipeline(symbols=symbols, tag=tag).run()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = make_parser(__doc__)
+    parser.add_argument(
+        "--symbols",
+        type=str,
+        default="RELIANCE,TCS",
+        help="Comma-separated symbols (default: RELIANCE,TCS)",
+    )
+    parser.add_argument(
+        "--tag",
+        type=str,
+        default="stage_2_candidates",
+        help="Annotation tag (default: stage_2_candidates)",
+    )
     parser.add_argument("--json", action="store_true", help="print the pipeline context as JSON")
-    parser.parse_args(argv)
-    ctx = run()
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    syms = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+    ctx = run(symbols=syms, tag=args.tag)
     payload: dict[str, Any] = {
         "symbols": ctx.get("symbols"),
         "candidates": ctx.get("candidates"),
         "weights": ctx.get("weights"),
         "tag": ctx.get("tag"),
     }
-    print(json.dumps(payload, indent=2, default=str))
+    if args.json or opts.fmt is OutputFormat.JSON:
+        print(json.dumps(payload, indent=2, default=str))
+        return 0
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(payload["symbols"] or []))
+        return 0
+
+    weights = payload.get("weights") or {}
+    rows = [
+        {
+            "symbol": s,
+            "weight_pct": round(float(weights.get(s, 0.0)) * 100.0, 2),
+            "tag": payload["tag"],
+        }
+        for s in (payload["symbols"] or [])
+    ]
+    render(
+        rows,
+        [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column(
+                "weight_pct",
+                "Weight %",
+                align="right",
+                fmt=lambda v: f"{v:.2f}%",
+                style="bold green",
+            ),
+            Column("tag", "Tag", style="magenta"),
+        ],
+        fmt=opts.fmt,
+        title="Pipeline Intro (ListUniverse >> AnnotateStep >> EqualWeightSizer)",
+        width=opts.width,
+    )
     return 0
 
 

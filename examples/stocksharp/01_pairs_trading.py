@@ -44,7 +44,10 @@ import random
 import sys
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -257,7 +260,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lookback", type=int, default=20)
     parser.add_argument("--cointegration-bars", type=int, default=None, help="bars used for OLS/DF")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         symbol_a=args.symbol_a,
@@ -270,7 +275,29 @@ def main(argv: list[str] | None = None) -> int:
         cointegration_bars=args.cointegration_bars,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        est = result["estimation"]
+        tr = result["trading"]
+        rows = [
+            {"metric": "Alpha / Beta", "value": f"{est['alpha']:.3f} / {est['beta']:.3f}"},
+            {"metric": "Dickey-Fuller t", "value": f"{est['dickey_fuller_t']:.3f}"},
+            {"metric": "Cointegrated", "value": str(est["cointegrated"])},
+            {"metric": "Half-Life (days)", "value": f"{est['half_life_days']:.1f}"},
+            {"metric": "Trades", "value": str(tr["trade_count"])},
+            {"metric": "Total PnL", "value": format_inr(tr["total_pnl"])},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=f"Pairs Trading ({args.symbol_a} vs {args.symbol_b})",
+            width=opts.width,
+        )
     return 0
 
 

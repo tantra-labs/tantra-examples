@@ -44,12 +44,14 @@ from typing import Any
 
 from tantra.adapters.errors import AdapterNotFound
 from tantra.coverage import CoverageRecord, CoverageStatus, DateInterval
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.store import ParquetBarStore
 from tantra_data.loaders.amfi import EXCHANGE, NavRow, NavSkip, nav_bars, parse_navall
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 NAVALL_FIRST_TXT = """Applic Date: 02-Jun-2025
 
@@ -218,15 +220,55 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="store root (default: <repo>/output/03_import_amfi_nav)",
     )
+    parser.add_argument("--timeframe", default=_TIMEFRAME, help="Bar timeframe (default: 1D)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(args.data_dir)
     except (ValueError, AdapterNotFound) as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("code", "Code", style=SYMBOL),
+            Column("name", "Scheme Name", style="white", max_width=36),
+            Column(
+                "first",
+                "First NAV",
+                align="right",
+                style="cyan",
+                fmt=lambda v: f"{float(v):,.4f}",
+            ),
+            Column(
+                "last",
+                "Last NAV",
+                align="right",
+                style="green",
+                fmt=lambda v: f"{float(v):,.4f}",
+            ),
+            Column(
+                "change_pct",
+                "Change %",
+                align="right",
+                style="bold yellow",
+                fmt=lambda v: f"{float(v):+.2f}%",
+            ),
+        ]
+        render(
+            result["schemes"],
+            cols,
+            opts.fmt,
+            title=(
+                f"AMFI NAV Import ({args.timeframe} | Parsed={result['rows_parsed']}, "
+                f"Skipped={len(result['rows_skipped'])})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

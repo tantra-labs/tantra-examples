@@ -70,9 +70,11 @@ import argparse
 import datetime as dt
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import duckdb
 from rich.console import Console
 from tantra.bar import Bar
 from tantra.cli.data import read_symbols
@@ -84,7 +86,10 @@ from tantra.display import (  # wheel surface (ex 0004 closure)
     render_table,
 )
 from tantra.instrument import InstrumentId
+from tantra.store import find_data_root
 
+from tantra_examples.bars import load_daily_bars, load_daily_closes
+from tantra_examples.base import REPO_ROOT, ts_to_date
 from tantra_examples.cli import add_out_arg
 from tantra_examples.ewr import FEE_RATE, REBALANCE_DAYS, SimResult, simulate
 from tantra_examples.pipeline import SipBacktestHarness
@@ -114,12 +119,21 @@ def union_screens(results: list[tuple[list[str], list[dict[str, Any]]]]) -> tupl
     return symbols, [candidates[s] for s in symbols]
 
 
-def load_bars(symbols: list[str], start: dt.date, end: dt.date, catalog_dir: Path) -> list[Bar]:
-    """Daily bars for ``symbols`` in ``[start, end]`` from ``<catalog_dir>/<SYMBOL>/*.parquet``.
-
-    Symbols without a directory or without bars in the window simply contribute nothing.
-    """
-    import duckdb
+def load_bars(
+    symbols: list[str],
+    start: dt.date,
+    end: dt.date,
+    catalog_dir: Path | None = None,
+    *,
+    data_root: Path | None = None,
+    exchange: str = "NSE",
+) -> list[Bar]:
+    """Daily bars for ``symbols`` in ``[start, end]`` from catalog or Lakehouse v3 views."""
+    if catalog_dir is None or not catalog_dir.is_dir():
+        root = data_root if data_root is not None else find_data_root(REPO_ROOT)
+        return load_daily_bars(
+            root, [InstrumentId(sym, exchange) for sym in symbols], start=start, end=end
+        )
 
     bars: list[Bar] = []
     con = duckdb.connect()
@@ -133,12 +147,88 @@ def load_bars(symbols: list[str], start: dt.date, end: dt.date, catalog_dir: Pat
                 "WHERE epoch_ms(ts // 1000000)::DATE BETWEEN ? AND ? ORDER BY ts",
                 [files, start, end],
             ).fetchall()
-            iid = InstrumentId(sym, "NSE")
+            iid = InstrumentId(sym, exchange)
             bars.extend(Bar(iid, int(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in rows)
     finally:
         con.close()
     bars.sort(key=lambda b: (b.ts, b.instrument_id.symbol))
     return bars
+
+
+def _latest_market_date_v3(data_root: Path, exchange: str = "NSE") -> dt.date:
+    tf_dir = (
+        data_root
+        / "views"
+        / "market"
+        / "bars"
+        / f"exchange={exchange}"
+        / "asset_class=equity"
+        / "timeframe=1d"
+    )
+    if tf_dir.is_dir():
+        years = sorted(p for p in tf_dir.iterdir() if p.is_dir() and p.name.startswith("year="))
+        for yr in reversed(years):
+            parquets = sorted(yr.glob("*.parquet"))
+            if parquets:
+                con = duckdb.connect(":memory:")
+                try:
+                    row = con.execute(
+                        "SELECT max(trade_date) FROM read_parquet(?)",
+                        [[str(p) for p in parquets]],
+                    ).fetchone()
+                    if row and row[0] is not None:
+                        return (
+                            row[0]
+                            if isinstance(row[0], dt.date)
+                            else dt.date.fromisoformat(str(row[0]))
+                        )
+                finally:
+                    con.close()
+    closes = load_daily_closes(data_root, ["RELIANCE", "TCS", "INFY"], exchange=exchange)
+    if closes:
+        return max(closes.keys())
+    return dt.datetime.now(dt.UTC).date()
+
+
+def _resolve_reference_members(
+    data_root: Path, universe: str, as_of_date: dt.date, exchange: str = "NSE"
+) -> list[str]:
+    ref_dir = data_root / "reference" / "index_membership"
+    if not ref_dir.is_dir():
+        return []
+    snapshots = sorted(p for p in ref_dir.iterdir() if p.is_dir() and p.name.startswith("date="))
+    if not snapshots:
+        return []
+    target_norm = universe.lower().replace("_", "")
+    snap_glob = str(snapshots[-1] / "*.parquet")
+    con = duckdb.connect(":memory:")
+    try:
+        rows = con.execute(
+            """
+            SELECT DISTINCT symbol
+            FROM read_parquet(?)
+            WHERE lower(replace(index_id, '_', '')) = ?
+              AND upper(exchange) = upper(?)
+              AND from_date <= ?
+              AND (to_date IS NULL OR to_date >= ?)
+            ORDER BY symbol
+            """,
+            [snap_glob, target_norm, exchange, as_of_date, as_of_date],
+        ).fetchall()
+        if not rows:
+            rows = con.execute(
+                """
+                SELECT DISTINCT symbol
+                FROM read_parquet(?)
+                WHERE lower(replace(index_id, '_', '')) = ?
+                  AND upper(exchange) = upper(?)
+                ORDER BY symbol
+                """,
+                [snap_glob, target_norm, exchange],
+            ).fetchall()
+    finally:
+        con.close()
+    return [str(r[0]) for r in rows]
 
 
 class PortfolioRebalancerExample:
@@ -241,30 +331,74 @@ class PortfolioRebalancerExample:
         self._extra_out: Path | None = getattr(parsed, "out", None)
         return parsed
 
-    def _catalog_dir(self) -> Path:
+    def _data_root(self) -> Path:
         if self._extra_data_dir is not None:
-            return find_catalog_path(Path(self._extra_data_dir) / "catalog" / "1D" / "NSE")
-        return find_catalog_path()
+            return Path(self._extra_data_dir)
+        return find_data_root(REPO_ROOT)
+
+    def _catalog_dir(self) -> Path | None:
+        if self._extra_data_dir is not None:
+            candidate = Path(self._extra_data_dir) / "catalog" / "1D" / "NSE"
+            if candidate.is_dir():
+                return candidate.resolve()
+            try:
+                return find_catalog_path(candidate)
+            except FileNotFoundError:
+                return None
+        try:
+            return find_catalog_path()
+        except FileNotFoundError:
+            return None
 
     def _screen(self, asof: str | None) -> tuple[list[str], list[dict[str, Any]]]:
         """Run the chosen screener(s); ``all`` is the union of the three, ``--top`` names each."""
-        from tantra_examples.pipeline.screeners import (
-            DividendYieldScreener,
-            MultibaggerScreener,
-            ValueScreener,
-        )
+        catalog_dir = self._catalog_dir()
+        if catalog_dir is not None:
+            from tantra_examples.pipeline.screeners import (
+                DividendYieldScreener,
+                MultibaggerScreener,
+                ValueScreener,
+            )
 
-        factories = {
-            "multibagger": MultibaggerScreener,
-            "value": ValueScreener,
-            "dividend": DividendYieldScreener,
-        }
-        names = list(factories) if self.strategy == "all" else [self.strategy]
-        outputs = []
-        for name in names:
-            res = Pipeline([factories[name](asof=asof, top=self.top)]).run({})
-            outputs.append((list(res.get("symbols") or []), list(res.get("candidates") or [])))
-        return union_screens(outputs)
+            factories = {
+                "multibagger": MultibaggerScreener,
+                "value": ValueScreener,
+                "dividend": DividendYieldScreener,
+            }
+            names = list(factories) if self.strategy == "all" else [self.strategy]
+            outputs = []
+            for name in names:
+                res = Pipeline([factories[name](asof=asof, top=self.top)]).run({})
+                outputs.append((list(res.get("symbols") or []), list(res.get("candidates") or [])))
+            return union_screens(outputs)
+
+        data_root = self._data_root()
+        asof_d = as_date(asof) or _latest_market_date_v3(data_root)
+        members = _resolve_reference_members(data_root, "nifty50", asof_d, "NSE")
+        if not members:
+            return [], []
+        closes = load_daily_closes(
+            data_root,
+            members,
+            exchange="NSE",
+            start=asof_d - dt.timedelta(days=366),
+            end=asof_d,
+        )
+        sorted_dates = sorted(closes.keys())
+        scored: list[tuple[Decimal, str, Decimal]] = []
+        for sym in members:
+            series = [closes[d][sym] for d in sorted_dates if sym in closes[d]]
+            if len(series) >= 2 and series[0] > Decimal("0"):
+                ret = (series[-1] - series[0]) / series[0]
+                scored.append((ret, sym, series[-1]))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        chosen = scored[: self.top] if self.top > 0 else scored
+        syms = [sym for _, sym, _ in chosen]
+        cands = [
+            {"symbol": sym, "close": float(px), "ret_1y": round(float(ret * 100), 2)}
+            for ret, sym, px in chosen
+        ]
+        return syms, cands
 
     def run(self, argv: list[str] | None = None) -> int:
         # Resolve symbols via the same tantra.cli.data contract used by 08.
@@ -279,6 +413,8 @@ class PortfolioRebalancerExample:
                 err_console.print("[red]Error:[/red] --symbols - but no symbols on stdin")
                 return 1
 
+        data_root = self._data_root()
+        catalog_dir = self._catalog_dir()
         allocation = self.allocation
         if syms is not None:
             syms = syms[: self.top] if self.top and self.top > 0 else syms
@@ -296,9 +432,13 @@ class PortfolioRebalancerExample:
             err_console.print("[yellow]No candidates for the requested screener / asof.[/yellow]")
             return 0
 
-        catalog_dir = self._catalog_dir()
-        asof = as_date(self.asof_str) or get_latest_market_date(catalog_dir)
-        end = as_date(self.end_date_str) or max(asof, get_latest_market_date(catalog_dir))
+        latest_date = (
+            get_latest_market_date(catalog_dir)
+            if catalog_dir is not None
+            else _latest_market_date_v3(data_root)
+        )
+        asof = as_date(self.asof_str) or latest_date
+        end = as_date(self.end_date_str) or max(asof, latest_date)
         if end <= asof:
             err_console.print(
                 f"[yellow]No forward window: --end-date {end} is not after the screening date "
@@ -307,14 +447,22 @@ class PortfolioRebalancerExample:
             return 0
 
         if allocation == "equal":
-            payload = self._rebalance(syms, candidates, asof, end)
+            payload = self._rebalance(syms, candidates, asof, end, catalog_dir, data_root)
         else:
-            payload = self._buy_and_hold(syms, candidates, asof, end, catalog_dir, allocation)
+            payload = self._buy_and_hold(
+                syms, candidates, asof, end, catalog_dir, data_root, allocation
+            )
         return self._emit(payload)
 
     # -- engines ---------------------------------------------------------------
     def _rebalance(
-        self, syms: list[str], candidates: list[dict[str, Any]], asof: dt.date, end: dt.date
+        self,
+        syms: list[str],
+        candidates: list[dict[str, Any]],
+        asof: dt.date,
+        end: dt.date,
+        catalog_dir: Path | None,
+        data_root: Path,
     ) -> dict[str, Any]:
         """Periodic equal-weight rebalance with ``tantra_examples.ewr.simulate``.
 
@@ -322,7 +470,7 @@ class PortfolioRebalancerExample:
         traded. Fills are at session closes with a flat per-side fee and a T+N sell-to-buy lag.
         """
         start = asof + dt.timedelta(days=1)
-        bars = load_bars(syms, start, end, self._catalog_dir())
+        bars = load_bars(syms, start, end, catalog_dir, data_root=data_root)
         days, _ = resolve_settlement_days("NSE", as_of=start)
         result = simulate(
             bars,
@@ -342,19 +490,70 @@ class PortfolioRebalancerExample:
         candidates: list[dict[str, Any]],
         asof: dt.date,
         end: dt.date,
-        catalog_dir: Path,
+        catalog_dir: Path | None,
+        data_root: Path,
         allocation: str,
     ) -> dict[str, Any]:
         """One-shot weighted lump sum (plus optional monthly SIP); never rebalances."""
-        harness = SipBacktestHarness(
-            asof=asof,
-            end_date=end,
-            initial_capital=float(self.capital),
-            monthly_sip=float(self.sip_amount) if self.sip_amount is not None else None,
-            allocation=allocation,
-            catalog_dir=catalog_dir,
-        )
-        out = harness.run({"symbols": syms, "candidates": candidates})
+        if catalog_dir is not None:
+            harness = SipBacktestHarness(
+                asof=asof,
+                end_date=end,
+                initial_capital=float(self.capital),
+                monthly_sip=float(self.sip_amount) if self.sip_amount is not None else None,
+                allocation=allocation,
+                catalog_dir=catalog_dir,
+            )
+            out = harness.run({"symbols": syms, "candidates": candidates})
+            notes = sip_data_notes(out["summary"])
+        else:
+            bars = load_bars(syms, asof + dt.timedelta(days=1), end, None, data_root=data_root)
+            by_sym: dict[str, list[tuple[dt.date, float, float]]] = {}
+            for b in bars:
+                by_sym.setdefault(b.instrument_id.symbol, []).append(
+                    (ts_to_date(b.ts), float(b.open), float(b.close))
+                )
+            w = 1.0 / len(syms)
+            cap = float(self.capital)
+            stocks = []
+            tot_inv = 0.0
+            tot_val = 0.0
+            for sym in syms:
+                series = by_sym.get(sym, [])
+                inv = cap * w
+                if not series or series[0][1] <= 0:
+                    val = inv
+                    last_px = 0.0
+                    xirr = 0.0
+                else:
+                    shares = inv / series[0][1]
+                    last_px = series[-1][2]
+                    val = shares * last_px
+                    xirr = calculate_xirr([(series[0][0], -inv), (series[-1][0], val)]) or 0.0
+                tot_inv += inv
+                tot_val += val
+                stocks.append(
+                    {
+                        "symbol": sym,
+                        "weight_pct": round(w * 100.0, 2),
+                        "total_invested": round(inv, 2),
+                        "final_price": round(last_px, 2),
+                        "final_val": round(val, 2),
+                        "profit": round(val - inv, 2),
+                        "xirr_pct": round(xirr, 2),
+                    }
+                )
+            out = {
+                "stocks": stocks,
+                "summary": {
+                    "total_invested": round(tot_inv, 2),
+                    "total_value": round(tot_val, 2),
+                    "total_profit": round(tot_val - tot_inv, 2),
+                    "portfolio_multiple": round(tot_val / tot_inv, 2) if tot_inv > 0 else 1.0,
+                    "portfolio_xirr": None,
+                },
+            }
+            notes = ["Lakehouse v3 fallback: loaded bars via load_daily_bars."]
         return {
             "strategy": self.strategy,
             "mode": "buy_and_hold",
@@ -371,7 +570,7 @@ class PortfolioRebalancerExample:
                     f"--allocation {allocation} is a one-shot weighted lump sum held to the end: "
                     "the periodic rebalancer is equal-weight only, so nothing is rebalanced."
                 ),
-                *sip_data_notes(out["summary"]),
+                *notes,
             ],
         }
 

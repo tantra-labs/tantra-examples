@@ -28,10 +28,12 @@ Pitfalls::
 
 from __future__ import annotations
 
+import json
 import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.markets.india.costs import (
     nse_equity_delivery_breakdown,
     nse_equity_delivery_fill_cost,
@@ -40,6 +42,7 @@ from tantra.order import OrderSide
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -77,11 +80,50 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--price", type=float, default=2500.0)
     parser.add_argument("--qty", type=float, default=10.0)
     add_out_arg(parser)
+    add_output_args(parser)
+    parser.set_defaults(output_format=OutputFormat.JSON)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(price=args.price, qty=args.qty)
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON:
+        emit_json(result, args.out)
+        return 0
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2, default=str) + "\n")
+
+    if opts.fmt is OutputFormat.PLAIN:
+        print(f"buy={result['buy']['total_rupees']} sell={result['sell']['total_rupees']}")
+        return 0
+
+    rows = [
+        {
+            "side": "BUY",
+            "notional": result["notional"],
+            "total_inr": float(result["buy"]["total_rupees"]),
+            "total_paise": result["buy"]["total_minor"],
+        },
+        {
+            "side": "SELL",
+            "notional": result["notional"],
+            "total_inr": float(result["sell"]["total_rupees"]),
+            "total_paise": result["sell"]["total_minor"],
+        },
+    ]
+    render(
+        rows,
+        [
+            Column("side", "Side", style="bold cyan"),
+            Column("notional", "Notional", align="right", fmt=format_inr),
+            Column("total_inr", "Total Cost", align="right", fmt=format_inr, style="bold yellow"),
+            Column("total_paise", "Minor (paise)", align="right", style="dim"),
+        ],
+        fmt=opts.fmt,
+        title=f"NSE Equity Delivery Costs (qty={args.qty:g}, price={format_inr(args.price)})",
+        width=opts.width,
+    )
     return 0
 
 

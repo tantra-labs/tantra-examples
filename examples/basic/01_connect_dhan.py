@@ -48,6 +48,9 @@ from tantra.adapters import (
     resolve_adapter,
 )
 from tantra.adapters.testing import FakeAdapter
+from tantra.display import SYMBOL, Column, render
+
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 # Ensure reference fake is registered for testing and offline development
 if "fake" not in available_adapters():
@@ -102,8 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional path to write the JSON result to.",
     )
+    add_output_args(parser)
 
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(adapter=args.adapter)
@@ -113,7 +118,37 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(result, indent=2)
     if args.out:
         Path(args.out).write_text(text)
-    print(text)
+
+    if opts.fmt is OutputFormat.JSON:
+        print(text)
+    else:
+        sess = result["session"]
+        caps = result["capabilities"]
+        rows = [
+            {
+                "adapter": result["adapter"],
+                "connected": str(result["connected"]),
+                "user_id": sess["user_id"],
+                "mode": sess["mode"],
+                "accounts": ", ".join(sess["accounts"]) or "-",
+                "exchanges": ", ".join(caps["exchanges"]) or "-",
+                "order_types": ", ".join(caps["order_types"]) or "-",
+                "stream_modes": ", ".join(caps["stream_modes"]) or "-",
+            }
+        ]
+        cols = [
+            Column("adapter", "Adapter", style=SYMBOL),
+            Column("connected", "Connected", style="green"),
+            Column("user_id", "User", style="cyan"),
+            Column("mode", "Mode", style="yellow"),
+            Column("accounts", "Accounts", style="white"),
+            Column("exchanges", "Exchanges", style="magenta"),
+            Column("order_types", "Order Types", style="dim"),
+            Column("stream_modes", "Streams", style="dim"),
+        ]
+        render(
+            rows, cols, opts.fmt, title=f"Broker Session ({result['adapter']})", width=opts.width
+        )
     return 0
 
 

@@ -30,13 +30,16 @@ Pitfalls::
 
 from __future__ import annotations
 
-import json
 import sys
 from typing import Any
 
 from tantra.ai.ask import translate_query
 from tantra.ai.llm.provider import ScriptedFakeLlm
+from tantra.display import Column, render
 from tantra.screener import load_catalog
+
+from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["FILTER", "QUERY", "main", "run"]
 
@@ -44,13 +47,13 @@ QUERY = "large cap stocks with an RSI below 30"
 FILTER = "market_cap_basic > 100000000000 and rsi < 30"
 
 
-def run() -> dict[str, Any]:
+def run(query: str = QUERY, fake_response: str = FILTER) -> dict[str, Any]:
     """Translate one natural-language description into a validated screener filter."""
     catalog = load_catalog()
-    llm = ScriptedFakeLlm(responses=[FILTER])
-    result = translate_query(QUERY, llm, catalog=catalog)
+    llm = ScriptedFakeLlm(responses=[fake_response])
+    result = translate_query(query, llm, catalog=catalog)
     return {
-        "query": QUERY,
+        "query": query,
         "filter_text": result.filter_text,
         "repair_count": result.repair_count,
         "raw_responses": result.raw_responses,
@@ -66,7 +69,34 @@ def run() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    print(json.dumps(run(), indent=2, default=str))
+    parser = make_parser(__doc__)
+    parser.add_argument("--query", default=QUERY, help="Natural-language strategy description")
+    parser.add_argument("--fake-response", default=FILTER, help="Scripted LLM response")
+    add_out_arg(parser)
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    result = run(query=args.query, fake_response=args.fake_response)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            {"field": "Query", "value": result["query"]},
+            {"field": "Filter", "value": result["filter_text"]},
+            {"field": "Repairs", "value": str(result["repair_count"])},
+            {"field": "Catalog Metrics", "value": str(result["catalog"]["metric_count"])},
+        ]
+        render(
+            rows,
+            [
+                Column("field", "Field", style="bold cyan"),
+                Column("value", "Value", style="green"),
+            ],
+            opts.fmt,
+            title="NL to Strategy (Filter Translation)",
+            width=opts.width,
+        )
     return 0
 
 

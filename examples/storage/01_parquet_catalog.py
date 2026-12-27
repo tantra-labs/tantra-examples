@@ -49,12 +49,14 @@ from typing import Any
 from tantra.adapters.errors import AdapterNotFound
 from tantra.bar import Bar
 from tantra.coverage import CoverageRecord, CoverageStatus, DateInterval
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.store import ParquetBarStore
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.harness.ports import validate_bar
 from tantra_examples.jsonable import jsonable
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 from tantra_examples.synthetic import bar, weekdays
 
 _TIMEFRAME = "1D"
@@ -213,15 +215,49 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="store root (default: <repo>/output/01_parquet_catalog)",
     )
+    parser.add_argument("--timeframe", default=_TIMEFRAME, help="Bar timeframe (default: 1D)")
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     try:
         result = run(args.data_dir)
     except (ValueError, AdapterNotFound) as exc:
         raise SystemExit(str(exc)) from exc
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        rows = [
+            {
+                "symbol": r["instrument"]["symbol"],
+                "exchange": r["instrument"]["exchange"],
+                "count": r["count"],
+                "start": r["window"]["start"],
+                "end": r["window"]["end"],
+                "probe_count": r["end_date_probe"]["count"],
+            }
+            for r in result["read_back"]
+        ]
+        cols = [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("exchange", "Exchange", style="magenta"),
+            Column("count", "Bars Read", align="right", style="green"),
+            Column("start", "Start", style="cyan"),
+            Column("end", "End (Excl)", style="cyan"),
+            Column("probe_count", "Probe Count", align="right", style="yellow"),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"Parquet Catalog ({args.timeframe} | "
+                f"Idempotent={result['second_append_idempotent']})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

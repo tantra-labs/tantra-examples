@@ -26,32 +26,50 @@ Pitfalls::
 
 from __future__ import annotations
 
-from tantra.display import SYMBOL, Column, render_kv, render_table
+import argparse
+import sys
+
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.markets.india.universes import UniverseUnavailable, banknifty_members
+
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 UNIVERSE_NAME = "banknifty"
 EXCHANGE = "NSE"
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Resolve Bank Nifty constituents when available.")
+    parser.add_argument("--exchange", default=EXCHANGE, help="Exchange code (default: NSE)")
+    add_output_args(parser)
+    args = parser.parse_args([] if argv is None else argv)
+    opts = resolve_output(args)
+
     try:
-        members: list[InstrumentId] = banknifty_members(EXCHANGE)
+        members: list[InstrumentId] = banknifty_members(args.exchange)
     except UniverseUnavailable as exc:
         raise SystemExit(f"error: {exc}") from None
-    render_kv([("Universe", UNIVERSE_NAME), ("Exchange", EXCHANGE), ("Members", len(members))])
-    render_table(
-        [
-            {"symbol": iid.symbol, "exchange": iid.exchange}
-            for iid in sorted(members, key=lambda x: x.symbol)
-        ],
+
+    rows = [
+        {"symbol": iid.symbol, "exchange": iid.exchange}
+        for iid in sorted(members, key=lambda x: x.symbol)
+    ]
+    if opts.fmt is OutputFormat.PLAIN:
+        print(" ".join(r["symbol"] for r in rows))
+        return 0
+    render(
+        rows,
         [
             Column("symbol", "Symbol", style=SYMBOL),
             Column("exchange", "Exchange", style="magenta"),
         ],
-        title=f"{UNIVERSE_NAME.upper()} Constituents ({len(members)} symbols)",
+        fmt=opts.fmt,
+        title=f"{UNIVERSE_NAME.upper()} Constituents ({len(members)} symbols, {args.exchange})",
+        width=opts.width,
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))

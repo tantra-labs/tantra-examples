@@ -33,9 +33,11 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_price
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -60,7 +62,7 @@ def run(
     expiry = expiry or dt.date(2024, 12, 26)
     spot_d = _d(spot_at_entry)
     strike_d = _d(strike) if strike is not None else Decimal(round(spot_d / Decimal("50")) * 50)
-    tau_d = Decimal(days_to_expiry) / Decimal(365)
+    tau_d = (Decimal(days_to_expiry) / Decimal(365)).quantize(Decimal("1e-12"))
     iv_d = _d(iv)
     r_d = Decimal("0.07")
 
@@ -150,7 +152,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iv", type=Decimal, default=Decimal("0.15"))
     parser.add_argument("--lot-size", type=int, default=50)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         underlying=args.underlying,
@@ -162,7 +166,29 @@ def main(argv: list[str] | None = None) -> int:
         lot_size=args.lot_size,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column(
+                "spot_at_expiry", "Expiry Spot", align="right", style="bold yellow", fmt=format_inr
+            ),
+            Column("call_payoff", "Call", align="right", style="cyan", fmt=format_inr),
+            Column("put_payoff", "Put", align="right", style="magenta", fmt=format_inr),
+            Column("total_payoff", "Payoff", align="right", style="white", fmt=format_inr),
+            Column("pnl", "P&L", align="right", style="bold green", fmt=format_inr),
+        ]
+        st = result["straddle"]
+        render(
+            result["pnl_zones"],
+            cols,
+            opts.fmt,
+            title=(
+                f"Long Straddle ({args.underlying} | "
+                f"BE=[{float(st['lower_breakeven']):,.0f}, {float(st['upper_breakeven']):,.0f}])"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

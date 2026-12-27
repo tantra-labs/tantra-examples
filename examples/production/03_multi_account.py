@@ -35,11 +35,13 @@ from pathlib import Path
 from typing import Any
 
 from tantra.base import Strategy
+from tantra.display import SYMBOL, Column, render
 from tantra.indicators import Sma
 from tantra.instrument import InstrumentId
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
 from tantra_examples.metrics import fills_equity_curve
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import bar as synth_bar
 from tantra_examples.synthetic import weekdays as weekdays_func
 
@@ -149,7 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accounts", type=Path, default=None, help="YAML with account list")
     parser.add_argument("--bars", type=int, default=100)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     accounts = None
     if args.accounts is not None:
@@ -161,7 +165,34 @@ def main(argv: list[str] | None = None) -> int:
 
     result = run(accounts=accounts, bars=args.bars)
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("account_id", "Account", style="bold cyan"),
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("fills", "Fills", align="right", style="magenta"),
+            Column("capital", "Capital", align="right", style="white", fmt=format_inr),
+            Column("final_equity", "Final Equity", align="right", style="green", fmt=format_inr),
+            Column(
+                "return_pct",
+                "Return %",
+                align="right",
+                style="bold yellow",
+                fmt=lambda v: f"{float(v):+.2f}%",
+            ),
+        ]
+        agg = result["aggregated"]
+        render(
+            result["accounts"],
+            cols,
+            opts.fmt,
+            title=(
+                f"Multi-Account Summary ({agg['account_count']} accounts | "
+                f"Total={format_inr(agg['total_final'])})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

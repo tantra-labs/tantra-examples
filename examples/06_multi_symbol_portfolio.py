@@ -13,10 +13,15 @@ Pitfalls::
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from tantra.display import SYMBOL, Column, render
+
 from tantra_examples import Bar, SampleInstruments, synthetic_bars
+from tantra_examples.cli import make_parser
+from tantra_examples.output import add_output_args, format_inr, resolve_output
 
 INSTRUMENTS = [SampleInstruments.NIFTY50, SampleInstruments.BANKNIFTY, SampleInstruments.RELIANCE]
 
@@ -37,12 +42,12 @@ class LegPosition:
         self.quantity = new_quantity
 
 
-def main() -> dict[str, object]:
+def main(days: int = 60, buy_qty: str = "10", sell_qty: str = "4") -> dict[str, object]:
     universes: dict[str, list[Bar]] = {}
     for index, instrument in enumerate(INSTRUMENTS):
         universes[instrument.value] = synthetic_bars(
             instrument.value,
-            days=60,
+            days=days,
             seed=index + 1,
             base_price_paise=24_000 * (index + 1),
         )
@@ -51,8 +56,8 @@ def main() -> dict[str, object]:
     # Trade each leg once: buy 10 on day 5, sell 4 on day 25.
     for instrument in INSTRUMENTS:
         bars = universes[instrument.value]
-        positions[instrument.value].apply_fill("buy", Decimal("10"), bars[5].close)
-        positions[instrument.value].apply_fill("sell", Decimal("4"), bars[25].close)
+        positions[instrument.value].apply_fill("buy", Decimal(buy_qty), bars[5].close)
+        positions[instrument.value].apply_fill("sell", Decimal(sell_qty), bars[25].close)
 
     unrealized = {
         instrument.value: positions[instrument.value].quantity
@@ -77,5 +82,42 @@ def main() -> dict[str, object]:
     }
 
 
+def cli(argv: list[str] | None = None) -> int:
+    parser = make_parser(__doc__)
+    parser.add_argument("--days", type=int, default=60, help="Number of synthetic bars")
+    parser.add_argument("--buy-qty", default="10", help="Initial buy quantity")
+    parser.add_argument("--sell-qty", default="4", help="Partial sell quantity")
+    add_output_args(parser)
+    args = parser.parse_args(argv)
+    opts = resolve_output(args)
+
+    res = main(days=args.days, buy_qty=args.buy_qty, sell_qty=args.sell_qty)
+    pnl_map = res["unrealized_pnl"]
+    assert isinstance(pnl_map, dict)
+    rows = [
+        {**leg, "unrealized_pnl": pnl_map[leg["instrument"]]}
+        for leg in res["legs"]  # type: ignore[union-attr]
+    ]
+    render(
+        rows,
+        [
+            Column("instrument", "Instrument", style=SYMBOL),
+            Column("quantity", "Qty", align="right", style="cyan"),
+            Column("average_price", "Avg Price", align="right", style="yellow", fmt=format_inr),
+            Column(
+                "unrealized_pnl",
+                "Unrealized P&L",
+                align="right",
+                style="bold green",
+                fmt=format_inr,
+            ),
+        ],
+        opts.fmt,
+        title="Multi-Symbol Portfolio",
+        width=opts.width,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    print(main())
+    sys.exit(cli())

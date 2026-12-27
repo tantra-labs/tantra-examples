@@ -53,6 +53,7 @@ import sys
 from decimal import Decimal as D
 from typing import Any
 
+from tantra.display import Column, render
 from tantra.options import OptionKind, bs_price
 from tantra.sizing import freeze_limit_qty
 
@@ -62,6 +63,7 @@ from tantra_examples.options import (
     SETTLEMENT_CYCLE_DAYS,
     option_sell_stt,
 )
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -119,9 +121,9 @@ def run(
     # zero near the close.
     session_minutes = SESSION_MINUTES
     entry_minute_of_session = _hhmm_to_minute(ENTRY_TIME) - SESSION_OPEN_MINUTE
-    tau_entry_d = D(dte) / D(365) + D(session_minutes - entry_minute_of_session) / D(
-        session_minutes * 365
-    )
+    tau_entry_d = (
+        D(dte) / D(365) + D(session_minutes - entry_minute_of_session) / D(session_minutes * 365)
+    ).quantize(D("1e-12"))
     r_d = D("0.07")
 
     call_prem_entry = bs_price(OptionKind.CALL, spot_entry_d, strike_d, tau_entry_d, iv_d, r_d)
@@ -206,7 +208,7 @@ def run(
     # Final P&L: short legs keep (entry - exit) premium; legs never closed use
     # the last path premium (worst-case marking at the close of the model).
     last_spot_d = D(str(path[-1]))
-    tau_last_d = max(D("1e-6"), D(dte) / D(365))
+    tau_last_d = max(D("1e-6"), (D(dte) / D(365)).quantize(D("1e-12")))
     call_prem_last = bs_price(OptionKind.CALL, last_spot_d, strike_d, tau_last_d, iv_d, r_d)
     put_prem_last = bs_price(OptionKind.PUT, last_spot_d, strike_d, tau_last_d, iv_d, r_d)
 
@@ -296,7 +298,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dte", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         underlying=args.underlying,
@@ -310,7 +314,42 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        ex = result["exits"]
+        rows = [
+            {
+                "leg": "Call",
+                "status": "open" if ex["call"]["active"] else f"SL@{ex['call']['exit_step']}",
+                "pnl": ex["call"]["pnl"],
+            },
+            {
+                "leg": "Put",
+                "status": "open" if ex["put"]["active"] else f"SL@{ex['put']['exit_step']}",
+                "pnl": ex["put"]["pnl"],
+            },
+            {
+                "leg": "Net (after STT)",
+                "status": f"{float(s['return_on_credit_pct']):+.1f}%",
+                "pnl": s["net_pnl"],
+            },
+        ]
+        render(
+            rows,
+            [
+                Column("leg", "Leg", style="bold cyan"),
+                Column("status", "Status", style="yellow"),
+                Column("pnl", "P&L", align="right", style="bold green", fmt=format_inr),
+            ],
+            opts.fmt,
+            title=(
+                f"9:20 Short Straddle ({args.underlying} | "
+                f"Credit={format_inr(result['entry']['total_credit'])})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

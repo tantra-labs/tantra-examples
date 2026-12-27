@@ -37,8 +37,10 @@ from typing import Any
 from tantra.algo_analytics.deflated_sharpe import (
     deflated_sharpe,  # ex 0001 closed: wheel surface
 )
+from tantra.display import Column, render
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -308,7 +310,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--folds", type=int, default=5, help="CSCV folds for PBO")
     parser.add_argument("--seed", type=int, default=42)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         n_trials=args.trials,
@@ -318,7 +322,49 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        dsr = result["dsr"]
+        pbo = result["pbo"]
+        overall = result["overall"]
+        rows = [
+            {
+                "metric": "Observed Sharpe",
+                "value": f"{dsr['observed_sharpe']:.3f}",
+                "status": "info",
+            },
+            {
+                "metric": "Deflated Sharpe (DSR)",
+                "value": f"{dsr['dsr']:.3f}",
+                "status": "PASS" if overall["passes_dsr_guard"] else "FAIL",
+            },
+            {
+                "metric": "PBO (CSCV)",
+                "value": f"{pbo['pbo']:.3f}",
+                "status": "PASS" if overall["passes_pbo_guard"] else "FAIL",
+            },
+            {
+                "metric": "Overall Verdict",
+                "value": overall["verdict"],
+                "status": "PASS" if overall["passes_both"] else "FAIL",
+            },
+        ]
+        cols = [
+            Column("metric", "Check", style="bold cyan"),
+            Column("value", "Value", align="right", style="white"),
+            Column("status", "Status", style="bold yellow"),
+        ]
+        render(
+            rows,
+            cols,
+            opts.fmt,
+            title=(
+                f"Deflated Sharpe & PBO (trials={result['config']['n_trials']}, "
+                f"folds={pbo['n_folds']})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

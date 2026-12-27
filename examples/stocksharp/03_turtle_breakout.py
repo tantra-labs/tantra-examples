@@ -41,7 +41,10 @@ import random
 import sys
 from typing import Any
 
+from tantra.display import Column, render
+
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 
 __all__ = ["main", "run"]
 
@@ -284,7 +287,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--atr-period", type=int, default=20)
     parser.add_argument("--risk-per-unit", type=float, default=0.01)
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         bars=args.bars,
@@ -295,7 +300,31 @@ def main(argv: list[str] | None = None) -> int:
         risk_per_unit=args.risk_per_unit,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        s = result["summary"]
+        rows = [
+            {"metric": "Events", "value": str(s["event_count"])},
+            {"metric": "Final Position", "value": str(s["final_position"])},
+            {"metric": "Final Units", "value": str(s["final_units"])},
+            {"metric": "Realised PnL", "value": format_inr(s["realised_pnl"])},
+            {"metric": "Unrealised PnL", "value": format_inr(s["unrealised_pnl"])},
+            {"metric": "Total PnL", "value": format_inr(s["total_pnl"])},
+        ]
+        render(
+            rows,
+            [
+                Column("metric", "Metric", style="bold cyan"),
+                Column("value", "Value", align="right", style="bold green"),
+            ],
+            opts.fmt,
+            title=(
+                f"Turtle Breakout ({args.entry_window}/{args.exit_window}, "
+                f"ATR={args.atr_period})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 

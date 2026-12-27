@@ -49,6 +49,7 @@ from typing import Any
 
 from tantra.bar import Bar
 from tantra.context import LedgerContext
+from tantra.display import SYMBOL, Column, render
 from tantra.instrument import InstrumentId
 from tantra.portfolio_strategy import (
     EveryNDays,
@@ -59,6 +60,7 @@ from tantra.portfolio_strategy import (
 from tantra.trade import Trade
 
 from tantra_examples.cli import add_out_arg, emit_json, make_parser
+from tantra_examples.output import OutputFormat, add_output_args, format_inr, resolve_output
 from tantra_examples.synthetic import session_ts, weekdays
 
 __all__ = ["main", "run"]
@@ -228,7 +230,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--capital", type=Decimal, default=DEFAULT_CAPITAL)
     parser.add_argument("--allocation", type=Decimal, default=Decimal("0.98"))
     add_out_arg(parser)
+    add_output_args(parser)
     args = parser.parse_args(argv)
+    opts = resolve_output(args)
 
     result = run(
         symbols=args.symbols,
@@ -239,7 +243,31 @@ def main(argv: list[str] | None = None) -> int:
         allocation=args.allocation,
     )
 
-    emit_json(result, args.out)
+    if opts.fmt is OutputFormat.JSON or args.out:
+        emit_json(result, args.out)
+    else:
+        cols = [
+            Column("symbol", "Symbol", style=SYMBOL),
+            Column("quantity", "Qty", align="right", style="cyan"),
+            Column(
+                "weight",
+                "Weight %",
+                align="right",
+                style="bold green",
+                fmt=lambda v: f"{float(v) * 100:.2f}%",
+            ),
+        ]
+        s = result["summary"]
+        render(
+            result["holdings"],
+            cols,
+            opts.fmt,
+            title=(
+                f"Risk Parity ({s['universe_size']} symbols | "
+                f"Equity={format_inr(s['final_equity'])})"
+            ),
+            width=opts.width,
+        )
     return 0
 
 
