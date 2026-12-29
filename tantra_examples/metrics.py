@@ -304,12 +304,14 @@ def curve_metrics(
         else Decimal(0)
     )
 
+    max_dd_pct = -hundred * dd
     out: dict[str, Decimal] = {
         "final_value": values[-1],
         "total_return_pct": total_return_pct,
         "cagr_pct": cagr_pct,
-        "max_drawdown_pct": -hundred * dd,
+        "max_drawdown_pct": max_dd_pct,
         "sharpe": sharpe,
+        "calmar": (cagr_pct / abs(max_dd_pct)) if max_dd_pct != 0 else Decimal(0),
     }
     if cash_inflows:
         flows: list[tuple[dt.date, Decimal]] = [(first, -cap)]
@@ -322,6 +324,8 @@ def curve_metrics(
         xirr_pct = _xirr(flows)
         if xirr_pct is not None:
             out["xirr_pct"] = xirr_pct
+            if max_dd_pct != 0:
+                out["calmar"] = xirr_pct / abs(max_dd_pct)
     return out
 
 

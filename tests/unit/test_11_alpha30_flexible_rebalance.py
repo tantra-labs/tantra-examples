@@ -63,6 +63,8 @@ def test_simulate_flexible_alpha30_sip_till_end_and_stcg_reduction() -> None:
     assert flex.n_sells < strict.n_sells
     assert flex.realized_stcg <= strict.realized_stcg
     assert len(flex.sample_decisions) > 0
+    if flex.max_drawdown_pct != 0:
+        assert flex.calmar != 0.0
 
 
 def test_write_xlsx_produces_valid_workbook(tmp_path: Path) -> None:

@@ -30,11 +30,14 @@ def test_curve_metrics_golden() -> None:
     assert float(m["cagr_pct"]) == pytest.approx(100 * (1.21 ** (1 / years) - 1))
     assert float(m["max_drawdown_pct"]) == pytest.approx(-10.0)
     assert float(m["sharpe"]) == pytest.approx(mean / std * math.sqrt(SESSIONS_PER_YEAR))
+    expected_cagr_pct = 100 * (1.21 ** (1 / years) - 1)
+    assert float(m["calmar"]) == pytest.approx(expected_cagr_pct / 10.0)
 
 
 def test_single_session_curve_is_finite() -> None:
     m = curve_metrics(CURVE[:1], capital=100.0)
     assert m["sharpe"] == Decimal(0)
+    assert m["calmar"] == Decimal(0)
     assert m["max_drawdown_pct"] == Decimal(0)
     assert m["cagr_pct"].is_finite()
 
