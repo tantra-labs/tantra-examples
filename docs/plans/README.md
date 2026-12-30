@@ -9,7 +9,7 @@ Per workspace rule `.agents/rules/gap-tracking.md`:
 
 | # | Title | Target Scope | Status |
 |---|-------|--------------|--------|
-| *(none)* | — | — | — |
+| [0007](0007-canonical-v2-sdk-tutorials-across-api-categories.md) | Canonical `/api/v2` SDK Tutorials Across the 12 API Categories (`Client.inproc`, Arrow `PyCapsule`, smart/multi-leg orders, margins, Black-76, ACP) | `examples/`, `tantra_examples/` | Proposed (2026-12-30; root plan `0037`) |
 
 ## Implemented Plans
 

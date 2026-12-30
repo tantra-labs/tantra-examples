@@ -20,6 +20,7 @@ here means deleting the mirrored code and re-pointing consumers.
 | # | Title | Severity | Status | Plan |
 | :--- | :--- | :--- | :--- | :--- |
 | [0013](0013-retire-harness-manifest-and-loader-mirrors.md) | Retire remaining `harness/{manifest,config,loader}.py` mirrors | low | open (2026-12-26) | root [0027](../../../docs/plans/0027-backlog-burn-down.md) §4 |
+| [0015](0015-migrate-examples-to-typed-v2-client-and-cover-broker-workflows.md) | Examples use untyped `Client` dicts, legacy ID shims, and lack tutorials for smart/multi-leg orders, margin checks, Black-76 chains, and ACP | medium | open (2026-12-30) | [0007](../plans/0007-canonical-v2-sdk-tutorials-across-api-categories.md) (root `0037`) |
 
 ## Closed Gaps
 
